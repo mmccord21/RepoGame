@@ -1,0 +1,8 @@
+node_modules/
+dist/
+# Raw downloaded source packs (zips, .blend, .fbx). The game serves from public/.
+assets/
+.claude/settings.local.json
+*.log
+.DS_Store
+Thumbs.db

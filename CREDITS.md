@@ -1,0 +1,27 @@
+# Credits
+
+## Vehicle models — CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+
+All by **DanielZhabotinsky** on Sketchfab. Optimized for the web (textures resized to 1K WebP, meshopt compression); otherwise unchanged. Body paint is recolored at runtime.
+
+| In game | Model | Source |
+|---|---|---|
+| Tow truck | "Lightbody '90 MD Tow Truck - Low poly model" | https://sketchfab.com/3d-models/lightbody-90-md-tow-truck-low-poly-model-5cba208001c64e8ea164f89e4dde91e7 |
+| Police car | "Illinois '90 Police cruiser - Low poly model" | https://sketchfab.com/3d-models/illinois-90-police-cruiser-low-poly-model-dc81625478a744649b210c7f248b0b6a |
+| Sedan | "Carter '98 - Low poly model" | https://sketchfab.com/3d-models/carter-98-low-poly-model-3af773617c7f481da2ba5d307412ce35 |
+| Pickup | "Conquer '89 Pickup - Low poly model" | https://sketchfab.com/3d-models/conquer-89-pickup-low-poly-model-6c48c94be8974dc7a5932f697c0ba68f |
+| SUV | "Urban '10 - Low poly model" | https://sketchfab.com/3d-models/urban-10-low-poly-model-2866efdfa943484391ef8313768e074d |
+| Hatchback | "Compact '07 - Low poly model" | https://sketchfab.com/3d-models/compact-07-low-poly-model-25c6874d173a4f6ca63e150bbd505686 |
+| Sports coupe | "Tiara GT '83 - Low poly model" | https://sketchfab.com/3d-models/tiara-gt-83-low-poly-model-8918b07a427443cd8d1b334d9ad213a5 |
+| Van | "Shvan '92 - Low poly model" | https://sketchfab.com/3d-models/shvan-92-low-poly-model-09d718c9cf72401b8534d265a06a803f |
+
+## Textures, skies and props — CC0 (no attribution required, credited anyway)
+- Poly Haven (https://polyhaven.com): textures `asphalt_02`, `concrete_pavement`, `sparse_grass`, `gravel_road`, `red_brick`, `weathered_plank_siding`; HDRIs `kloofendal_48d_partly_cloudy_puresky`, `qwantani_dusk_2_puresky`; models `street_lamp_02`, `covered_car`.
+- ambientCG (https://ambientcg.com): `RoofingTiles009`.
+
+## Characters — CC0
+- Quaternius (https://quaternius.com): "Ultimate Modular Men" and "Ultimate Modular Women" packs (townspeople, debtors; walk/run/idle/punch animations).
+
+## Libraries
+- three.js — MIT License
+- EZ-Tree by Daniel Greenheck (https://github.com/dgreenheck/ez-tree) — MIT License (procedural trees, bark and leaf textures)

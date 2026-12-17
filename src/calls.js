@@ -1,0 +1,138 @@
+// The call: lenders (and Rick) phone you with a file. They quote the recovery value and a fee
+// percentage, give you a vague clue, and you can push back once. Pure logic, no DOM.
+
+import { CLIENTS, generateJob, generateBoatJob, pronouns } from './jobs.js';
+import { trustOf } from './company.js';
+
+const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
+const half = (x) => Math.round(x * 2) / 2;                 // percentages move in 0.5% steps
+export const feeOf = (job) => Math.round((job.value * job.pct) / 100 / 25) * 25;
+const money = (n) => `$${Math.round(n).toLocaleString()}`;
+const pctStr = (p) => `${p % 1 ? p.toFixed(1) : p}%`;
+
+// Give a job a recovery value and fee rate (kept close to the old flat fees, so balance holds).
+export function ensureTerms(job, rng) {
+  if (job.value > 0 && job.pct > 0) return job;
+  const [lo, hi] = CLIENTS[job.client].pct;
+  const pct = half(lo + rng() * (hi - lo));
+  const baseFee = job.rush ? job.fee / 1.5 : job.fee;
+  job.value = Math.max(2000, Math.round(baseFee / (pct / 100) / 100) * 100);
+  job.pct = job.rush ? half(pct * 1.5) : pct;
+  job.fee = feeOf(job);
+  return job;
+}
+
+// A clue the caller drops on the phone. Some point you to a place, some just tell you something.
+export function makeClue(job, world, rng) {
+  const P = (id) => world.places.find((p) => p.id === id);
+  const d = job.debtor, { he, He, him, his, His } = pronouns(d);
+  if (job.kind === 'boat') {
+    if (rng() < 0.4) return { text: `${He} posts pictures of it on the lake every weekend. Lakeside Marina, I'd bet, but don't quote me.`, lead: 'marina', note: `${d.first} posts weekend pictures on the lake. Probably keeps it at Lakeside Marina.` };
+    return { text: `${He} keeps it on the water somewhere. The neighbors will know where. People love talking about other people's boats.`, note: `Boat is somewhere on the lake. Neighbors may know.` };
+  }
+  const work = P(job.places.work), home = P(job.places.listedHome);
+  const options = [];
+  options.push({ w: 3, c: { text: `The last payment attempt was a debit card swipe at ${work.name}. Bounced, naturally. Might be where ${he} works.`, lead: work.id, note: `Debit card swipe at ${work.name}. Maybe ${his} job.` } });
+  if (job.moved) options.push({ w: 3, c: { text: `Mail to ${home.name} keeps coming back. I think ${he}'s moved and didn't tell anybody.`, note: `Mail to ${home.name} is returned. ${He} may have moved.` } });
+  if (job.hasHangout) options.push({ w: 3, c: { text: `Collections can never get ${him} before noon, and the background noise when ${he} does pick up sounds like a bar.`, note: `Hard to reach before noon. Sounds like ${he} spends evenings at a bar.` } });
+  options.push({ w: 1, c: { text: `${He} told our collector the car was stolen. It was never reported stolen.`, note: `Claims the car was stolen. No police report.` } });
+  options.push({ w: 1, c: { text: `${His} brother says ${he} sold it. Nobody sells a car with our lien on the title.`, note: `Family claims ${he} sold it. Unlikely, with the lien.` } });
+  let r = rng() * options.reduce((a, o) => a + o.w, 0);
+  for (const o of options) { if ((r -= o.w) < 0) return o.c; }
+  return options[0].c;
+}
+
+// One incoming file. Before you own a truck, only Rick calls.
+export function makeCallJob(world, rng, state, { client = null } = {}) {
+  const own = !!state.upgrades.ownTruck;
+  let tier = 1;
+  if (own) tier = state.rep >= 12 ? pick(rng, [2, 3, 3]) : state.rep >= 5 ? pick(rng, [1, 2, 2]) : pick(rng, [1, 1, 2]);
+  else tier = state.rep >= 4 ? pick(rng, [1, 2]) : 1;
+  if (!client) client = own ? pick(rng, ['firstState', 'firstState', 'apex', 'valley', 'valley', 'rick']) : 'rick';
+  const boat = client !== 'rick' && state.rep >= 15 && world.lake && rng() < 0.4;
+  const job = boat
+    ? generateBoatJob(world, rng, { tier: Math.min(3, tier + (rng() < 0.4 ? 1 : 0)) })
+    : generateJob(world, rng, { client, tier });
+  ensureTerms(job, rng);
+  // Rush files: short deadline, 1.5x the usual rate.
+  if (client !== 'rick' && (trustOf(state, job.client) >= 2 || state.rep >= 6) && rng() < 0.3) {
+    job.rush = true;
+    job.deadlineDays = job.tier >= 3 ? 2 : 1;
+    job.pct = half(job.pct * 1.5);
+    job.fee = feeOf(job);
+  }
+  job.behind = 3 + Math.floor(rng() * 5);
+  job.clue = makeClue(job, world, rng);
+  return job;
+}
+
+export function callerName(job) {
+  const c = CLIENTS[job.client];
+  return job.client === 'rick' ? 'Big Rick' : `${c.contact} (${c.name})`;
+}
+
+export function riskWords(job) {
+  return ['', 'Routine', 'Tricky', 'Slippery'][job.tier] || 'Routine';
+}
+
+// What the caller says when you pick up. mode: ring | callback | outgoing | inPerson
+export function openingLines(job, state, mode = 'ring') {
+  const c = CLIENTS[job.client], v = job.vehicle, d = job.debtor;
+  const days = job.deadlineDays || 3, dayWord = `${days} day${days === 1 ? '' : 's'}`;
+  const L = [];
+  const them = (text) => L.push({ who: 'them', text });
+  if (job.client === 'rick') {
+    them(mode === 'inPerson' ? `There you are. Got a file sitting on my desk.` : mode === 'outgoing' ? `Yeah, I got work. Hang on.` : `It's Rick. Got one for you.`);
+    them(`${d.name}. ${v.desc}, plate ${v.plate}. ${job.behind} payments behind.`);
+    const share = state.upgrades.ownTruck ? 75 : 40;
+    them(`Bank's paying ${pctStr(job.pct)} on a ${money(job.value)} car. That's ${money(job.fee)}, and you get your ${share}%. Need it on my lot in ${dayWord}.`);
+  } else {
+    const hello = { ring: `${c.contact}, ${c.role} at ${c.name}. You got a minute? I've got a file for you.`,
+      callback: `${c.contact} here. Thanks for getting back to me. That file's still open.`,
+      outgoing: `${c.contact}. Funny, I was just about to call you.` }[mode] || `${c.contact} at ${c.name}.`;
+    them(hello);
+    if (job.kind === 'boat') them(`${v.desc}. Hull ID ${v.plate}. Owner's ${d.name}, ${job.behind} months behind on the note.`);
+    else them(`${d.name}. ${v.desc}, plate ${v.plate}. ${job.behind} payments behind and not picking up.`);
+    them(`${job.rush ? 'This one is hot. The board is asking about it. ' : ''}It's worth about ${money(job.value)} to us. We pay ${pctStr(job.pct)}. That's ${money(job.fee)} if it's on our lot within ${dayWord}.`);
+  }
+  if (job.clue) them(job.clue.text);
+  return L;
+}
+
+// Push back once. ask: pct1 | pct2 | day | rickCut. Mutates the job's terms on success.
+export function negotiate(job, state, ask, rng) {
+  const c = CLIENTS[job.client];
+  if (ask === 'rickCut') {
+    return { result: 'firm', you: `Any chance I get a bigger cut on this one?`,
+      them: state.upgrades.ownTruck ? `You keep 75 already. That's me being nice.` : `Bigger cut? Buy your own truck. Then we'll talk.` };
+  }
+  const trust = trustOf(state, job.client);
+  const base = 0.38 + 0.07 * trust + Math.min(0.15, state.rep * 0.006) + (job.rush ? 0.15 : 0) - c.tough;
+  const r = rng();
+  job.negotiated = true;
+  if (ask === 'day') {
+    const you = `I can do it, but I need one more day.`;
+    if (r < base + 0.25 - (job.rush ? 0.4 : 0)) {
+      job.deadlineDays = (job.deadlineDays || 3) + 1;
+      return { result: 'yes', you, them: pick(rng, [`Fine. ${job.deadlineDays} days. Don't make me regret it.`, `I can live with that. You've got ${job.deadlineDays} days.`]) };
+    }
+    return { result: 'firm', you, them: job.rush ? `It's a rush file. The deadline is the deadline.` : `Deadline's set by people above me. Take it or leave it.` };
+  }
+  const bump = ask === 'pct2' ? 2 : 1, want = job.pct + bump;
+  const you = ask === 'pct2' ? `For this one? I need ${pctStr(want)}. Nobody else is going to touch it for less.` : `Can you do ${pctStr(want)}? It's not going to be an easy one.`;
+  const p = ask === 'pct2' ? base - 0.2 : base;
+  if (r < p) {
+    job.pct = want; job.fee = feeOf(job); job.pushed = true;
+    return { result: 'yes', you, them: pick(rng, [`...Fine. ${pctStr(job.pct)}. ${money(job.fee)}. Get it done.`, `You drive a hard bargain. ${pctStr(job.pct)} it is.`, `All right, ${pctStr(job.pct)}. But I want it on time.`]) };
+  }
+  if (r < p + 0.3) {
+    job.pct = half(job.pct + bump / 2); job.fee = feeOf(job); job.pushed = true;
+    return { result: 'middle', you, them: `I can't do ${pctStr(want)}. I can do ${pctStr(job.pct)}. That's ${money(job.fee)}, final offer.` };
+  }
+  if (ask === 'pct2' && trust < 2 && r > 0.82) {
+    return { result: 'walk', you, them: `You know what? I've got three other agents who'll take it at ${pctStr(job.pct)}. Forget it.` };
+  }
+  return { result: 'firm', you, them: pick(rng, [`${pctStr(job.pct)} is what we pay. Take it or leave it.`, `No can do. ${pctStr(job.pct)}, same as everybody.`, `Budget's set. ${pctStr(job.pct)}.`]) };
+}
+
+export { money, pctStr };
