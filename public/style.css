@@ -162,3 +162,22 @@ details summary { cursor: pointer; }
 #phoneBody, #callLog, .monitor-screen, .call-wrap { scrollbar-width: none; }
 #phoneBody::-webkit-scrollbar, #callLog::-webkit-scrollbar, .monitor-screen::-webkit-scrollbar, .call-wrap::-webkit-scrollbar { display: none; }
 #phoneBody { padding-right: 0; }
+
+/* Phase B: decision / inspection / end card */
+#card { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.45); pointer-events: auto; z-index: 30; }
+#card.hidden { display: none; }
+.card-box { width: min(480px, 92vw); background: #15181e; border: 1px solid #2f343c; border-top: 4px solid #f2b134; border-radius: 10px; padding: 16px 18px; box-shadow: 0 12px 40px rgba(0,0,0,0.5); }
+#cardTitle { color: #f2b134; font-weight: 700; font-size: 17px; margin-bottom: 8px; }
+#cardBody { line-height: 1.45; font-size: 14px; }
+#cardBody .meta { font-size: 12px; opacity: 0.7; margin: 4px 0; }
+#cardBody .quote { margin-top: 10px; font-size: 13px; opacity: 0.9; }
+#cardChoices { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
+#cardChoices button { text-align: left; font-size: 13px; padding: 8px 12px; }
+#cardChoices .key { display: inline-block; min-width: 16px; opacity: 0.7; }
+ul.probs { margin: 8px 0; padding-left: 18px; }
+ul.probs li { margin-bottom: 6px; }
+.pos { color: #8fe39a; } .neg { color: #ff9b8a; }
+table.pl { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+table.pl td { padding: 2px 0; }
+table.pl td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+table.pl tr.total td { border-top: 1px solid #3a3f48; padding-top: 4px; font-weight: 700; }

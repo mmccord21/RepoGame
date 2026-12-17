@@ -248,7 +248,7 @@ function populateTown(seed) {
   for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
   const models = Object.keys(CAR_MODELS);
   let n = 0;
-  const decoys = job && !job.hooked ? 3 : 0;
+  const decoys = job && !job.hooked && job.kind !== 'boat' ? 3 : 0;   // boat look-alikes are handled in spawnMarina
   for (const { p, s } of spots) {
     if (n >= G.quality.parked) break;
     if (p.kind === 'impound' && r() < 0.5) continue;
@@ -884,7 +884,7 @@ function noiseInfo() {
   if (job.spooked) { rate *= 1 + 0.5 * Math.min(2, job.spooked); why.push('debtor spooked'); }
   if (G.state.upgrades.quietRig) rate *= 0.6;
   const prep = carPrep();
-  if (prep.noise > 1.01) { rate *= prep.noise; why.push('no kit for the job'); }
+  if (prep.noise > 1.01) { rate *= prep.noise; why.push('prep work'); }
   return { rate, why };
 }
 function noiseRate() { return noiseInfo().rate; }
@@ -1184,7 +1184,7 @@ function boatNoise() {
   if (seen) why.push(`${seen} ${seen === 1 ? 'person' : 'people'} nearby`);
   if (G.state.job.spooked) { rate *= 1.5; why.push('owner spooked'); }
   const prep = boatPrep();
-  if (prep.noise > 1.01) { rate *= prep.noise; why.push('no kit for the job'); }
+  if (prep.noise > 1.01) { rate *= prep.noise; why.push('prep work'); }
   return { rate, why };
 }
 function boatPrep() {
@@ -1216,7 +1216,7 @@ function updateHotwire(dt) {
     for (const u of plan.used) { job.fixed[u.problem] = true; job.notes.push(`${Prep.PROBLEMS[u.problem].label}: handled with the ${Prep.KIT[u.tool].name.toLowerCase()}.`); if (Prep.PROBLEMS[u.problem].kitCost) { G.state.money -= Prep.PROBLEMS[u.problem].kitCost; Prep.addCost(job, 'Fuel for the boat', Prep.PROBLEMS[u.problem].kitCost); } }
     for (const k of Prep.openProblems(job)) { const p = Prep.PROBLEMS[k]; if (!p.blocks && !p.slow) { job.fixed[k] = true; job.notes.push(`${p.label}: had to ${p.bruteVerb}.`); } }
     if (plan.blocked) {
-      UI.showDialog('Click.', `Wires crossed, and... nothing. The gauges stay dark. ${plan.blocked.see} You need a jump pack from the yard, or a ${plan.blocked.pro.who.toLowerCase()} ($${plan.blocked.pro.cost}, from your phone's Case tab).`);
+      UI.showDialog('Click.', `Wires crossed, and... nothing. ${plan.blocked.see} You need a jump pack from the yard, or a ${plan.blocked.pro.who.toLowerCase()} ($${plan.blocked.pro.cost}, from your phone's Case tab).`);
       saveState(G.state);
       return;
     }

@@ -4,7 +4,7 @@ import { CLIENTS, fmtHour, payoutFor } from './jobs.js';
 import { money, pctStr, riskWords } from './calls.js';
 import { UPGRADES, FUTURE, rankFor } from './state.js';
 import { PRESETS } from './quality.js';
-import { KIT, PROBLEMS, kitSlots, openProblems, prepPlan, costTotal, caseFuel } from './prep.js';
+import { KIT, PROBLEMS, kitSlots, prepPlan, costTotal, caseFuel } from './prep.js';
 import { TRUCK_TYPES, idleDrivers, idleTrucks, successChance, trustOf, trustMultiplier, ensureCompany } from './company.js';
 
 const $ = (id) => document.getElementById(id);

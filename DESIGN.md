@@ -27,11 +27,11 @@ CONTRACT → TRACE → LOCATE → APPROACH → INFILTRATE → PREP → EXTRACT �
 ```
 
 What's in the game today, mapped to this pipeline:
-- CONTRACT: job board (Jobs tab). *No "call" yet, no negotiation.*
+- CONTRACT: job board (Jobs tab), plus **the call** with offer and one-shot counter (Phase A).
 - TRACE / LOCATE: knock-and-ask leads, debtor schedules, LPR, skip-trace upgrade. **Solid, and the base to build on.**
 - INFILTRATE / EXTRACT: noise meter, witnesses, owner on foot, cops, boat hot-wire, lake patrol.
-- PREP: *Missing.* Every car just works. This is the biggest gap compared with the show.
-- DELIVER / SETTLE: payout × trust, daily books. *No job-level costs (travel, liens, fuel for the asset).*
+- PREP: hidden condition sheet per asset (flat tires, steering club, locked in park, dock chain, dead battery, low fuel), revealed on inspection. Fix it with kit from the toolbox, call a specialist, or brute-force it (slower, louder) (Phase B).
+- DELIVER / SETTLE: payout × trust, daily books, and a per-case P&L (specialists, tips, fuel for the asset, truck fuel, complaints) (Phase B). *No travel costs or liens yet: those arrive with planes.*
 
 ---
 
@@ -160,7 +160,7 @@ Every career in this business starts small, and the game should too: the first p
 | Chapter | Rank | Assets | Sites | New mechanics | Gate |
 |---|---|---|---|---|---|
 | 1 | Rookie | Cars for Rick (60/40 split) | Town | Knock & ask, hooking, noise *(have)* | — |
-| 2 | Independent | Cars, trucks, motorcycles | Town | Own truck, lenders, LPR *(have)*; **the call**, **prep sheet** | Own truck |
+| 2 | Independent | Cars, trucks, motorcycles | Town | Own truck, lenders, LPR, **the call**, **prep sheet** *(have)* | Own truck |
 | 3 | Marine | Bass boats → cabin cruisers | Lake *(have)* + trailered boats at houses | Marina, slips, hot-wire *(have)*; trailer towing | Rep 15 *(have)* |
 | 4 | Pilot | Single-engine props ($60k–$250k) | **Rural airstrip** | **Flight school** (tutorial = license), flight tracker, pre-flight check | Pilot certificate |
 | 5 | Aviation pro | Twins, turboprops ($300k–$3M) | **Regional airport + FBO + tower** | Pretexts, radio/tower, hangar rows, fuel planning | Multi-engine rating |
@@ -213,19 +213,35 @@ Each phase is playable on its own and makes the existing game better.
 - Incoming-call UI, office computer screen, offer, counter-offer, and percentages based on value
 - Case board that replaces flat notes: leads, people, places, time-stamped sightings
 
-**Phase B — Prep + surprises** *(cars and boats)*
-- Condition sheet per asset (keys, locks, battery, paperwork)
-- Kit loadout
-- Personal-property inventory and contraband twists
-- Job P&L with costs
+**Phase B — Prep + surprises** *(cars and boats)* — ✅ built 2026-12-17 (`src/prep.js`; inspection card, Toolbox + P&L on the Case tab, Kit in the Shop)
+- Condition sheet per asset: flat tires, steering club, locked in park, dock chain, dead battery, low fuel
+- Kit loadout: 5 tools, 3 toolbox slots (4 with your own truck), swapped at the yard
+- Specialists by phone (locksmith etc.), charged to the case
+- Yard surprises as decisions: personal property, contraband, a pet
+- Job P&L on the Case tab and at settlement: *Fee − Costs − Fuel = Profit*
+- *Deferred to planes:* keys and paperwork as condition items (logbooks, ferry permits), travel costs, mechanic's liens
 
-**Phase C — First plane** *(the milestone)*
-- Refactor `main.js` (1,560 lines) into a **site system**, so the town, lake and airstrip are separate modules sharing the player, people and heat systems
-- Flight school site and arcade flight model
-- **Rural airstrip** site: a few hangars, a fuel pump, an FBO shack, a windsock
-- Flight tracker terminal and pattern deduction
-- Pre-flight checklist minigame
-- First single-engine repo, end to end
+**Phase C — First plane** *(the milestone, next up)*
+
+Planned as three waves so several agents can work at once, each on its own git branch (worktree) and its own files. `main.js` is now 1,926 lines and almost every gameplay change touches it, so the refactor goes first and only one agent edits `main.js` at a time.
+
+*Wave 1, in parallel (no shared files):*
+- **Site-system refactor** of `main.js`: town and lake become separate site modules sharing the player, people, heat and prep systems. Owns `main.js`, `world.js`, `lake.js`, new `src/sites/`. No gameplay changes; the game must play the same afterwards
+- **Flight tracker** (pure logic + UI panel): plane routine generator (`plane.routine`, partial tracking, gaps, fuel stops), 30-day history terminal (map + table), committing a prediction (field, day, time window). New `src/tracker.js`
+- **Arcade flight model** in a standalone test page: taxi with nosewheel and brakes, throttle/pitch/roll, takeoff speed, stall warning, fuel burn, glideslope landing assist. New `src/flight.js`, `flight-test.html`
+- **Plane case data**: plane condition items for `prep.js` (keys location, gust lock, tie-downs, pitot covers, logbooks, expired inspection), fee bands for planes, travel costs and liens in the P&L. Owns `prep.js`, `calls.js`, `jobs.js`
+- *(Optional)* **Art**: a single-engine plane hero model and airstrip props (hangars, fuel pump, FBO shack, windsock) in Blender, exported to `public/models/`
+
+*Wave 2, after the refactor lands:*
+- **Rural airstrip site** module, using the new site system and the Wave 1 art
+- **Flight school** site: lessons are purchases, the flight test is the tutorial and grants the pilot certificate
+- **Pre-flight checklist** minigame (walk-around, skipped items have consequences on takeoff)
+
+*Wave 3, one agent:*
+- **First single-engine repo, end to end:** call → tracker → travel → airstrip → prep/checklist → takeoff → flight → delivery → P&L. Integration only; don't split it up.
+- Then the engine decision (§12).
+
+*Can run alongside Phase C:* Phase E business pieces (negotiation memory, rival firms, specialist crew) in `company.js`/`calls.js`, once the plane case data work is merged, and §9 presentation touches (title card, end card, talking-head captions).
 
 **Phase D — Regional airport**
 - Pretexts and disguises, tower radio, hangar rows, FBO staff with routines
