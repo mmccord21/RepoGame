@@ -233,7 +233,7 @@ Planned as three waves so several agents can work at once, each on its own git b
 - *(Optional)* **Art**: a single-engine plane hero model and airstrip props (hangars, fuel pump, FBO shack, windsock) in Blender, exported to `public/models/`
 
 *Wave 2, after the refactor lands:*
-- **Rural airstrip site** module, using the new site system and the Wave 1 art
+- **Rural airstrip site** ✅ built 2026-12-17 (`src/sites/airstrip.js`): Cedar Valley Airfield east of town at the end of Airport Rd (4th Ave continued). Runway 9/27, taxiway, apron with tie-downs and fuel, T-hangars, the Hangar 1 maintenance shop, FBO, windsock, beacon, pilot-controlled lights at night, pattern traffic. A plane job parks its plane here (tie-down, T-hangar or shop, from the condition sheet) and sets `job.plane.homeField`; tail checks on foot, the FBO attendant knows where it is, and someone working late in a hangar can spot you after dark. Taking the plane is Wave 3
 - **Flight school** site: lessons are purchases, the flight test is the tutorial and grants the pilot certificate
 - **Pre-flight checklist** minigame ✅ built 2026-12-17 (`src/preflight.js`, test page `preflight-test.html`): walk around the plane on foot, hold E at each item's marker by zone (cockpit, nose, wings, tail), a clock and noise run while you do it. `startPreflight(job, plane3d)` → `depart()` gives `{ done, skipped, effects, detail, findings, time, noise }`; `plane.applyPreflight(effects, detail)` in `flight.js` makes every skipped item bite (yoke locked at rotation, dead airspeed needle, rope swings and holds it, chocks need a loud burst of power, bent prop, tow-bar prop strike, engine surges, fuel siphoning, lying fuel gauges, oil pressure then engine failure, flat tire)
 
