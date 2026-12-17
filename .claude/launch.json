@@ -76,6 +76,17 @@
         "--strictPort"
       ],
       "port": 5185
+    },
+    {
+      "name": "preflight-test",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5188",
+        "--strictPort"
+      ],
+      "port": 5188
     }
   ]
 }

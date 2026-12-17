@@ -24,6 +24,10 @@
 //   but cannot rotate); flatTire ('left' | 'right' | 'nose') drags and pulls to one side; pitotCover
 //   makes the airspeed indicator read 0 (stall horn still works, it is a separate vane);
 //   deadBattery stops startEngine(). plane.whyStuck() returns readable reasons for the UI.
+// - Pre-flight checklist (src/preflight.js): plane.applyPreflight(result.effects, result.detail) arms the
+//   consequences of skipped items (flags from prep.js PREFLIGHT_EFFECTS). Each one emits
+//   { type: 'preflight', effect } once when it bites, so the host can show that item's skip text.
+//   No call (or no flags) = no effect. Call it after reset() and with the engine off.
 // - Fuel: plane.fuel in US gallons, burn from fuelFlowGph(throttle). opts.fuelScale speeds burn up
 //   for short scenes (the cruise itself is a time-compressed map sequence, not this model).
 // - Assists (plane.assists): wingsLevel (stick commands a bank angle, releases to level) and
@@ -79,6 +83,7 @@ export class Plane {
     this.assists = { wingsLevel: true, pathHold: true, ...(opts.assists || {}) };
     this.holds = { tieDown: false, chocks: false, gustLock: false, flatTire: null, pitotCover: false, deadBattery: false, ...(opts.holds || {}) };
     this.events = [];
+    this.applyPreflight();
     this.reset({ x: opts.x ?? 0, z: opts.z ?? 0, heading: opts.heading ?? 0, y: opts.y, speed: opts.speed ?? 0, engine: opts.engine ?? true });
   }
 
@@ -110,6 +115,10 @@ export class Plane {
 
   startEngine() {
     if (this.engineRunning) return { ok: true };
+    // pre-flight: a prop chain or tow bar left on bites the first time the engine turns over
+    if (this.propBent) return { ok: false, reason: 'The prop is bent. This plane is not flying today.' };
+    if (this.pre.propChained) { this.propBent = true; this.preEvent('propChained'); return { ok: false, reason: 'The starter grinds against the prop chain and something bends.' }; }
+    if (this.pre.towBarOn) { this.preEvent('towBarOn'); this.crash('prop strike: the tow bar was still on'); return { ok: false, reason: 'The prop hit the tow bar.' }; }
     if (this.holds.deadBattery) return { ok: false, reason: 'Dead battery. The prop barely turns over.' };
     if (this.fuel <= 0) return { ok: false, reason: 'No fuel.' };
     this.engineRunning = true; this.emit('engine-start'); return { ok: true };
@@ -128,12 +137,64 @@ export class Plane {
     if (h.gustLock) out.push('Gust lock is on: the yoke will not move.');
     if (h.flatTire) out.push(`Flat ${h.flatTire} tire: it drags and pulls ${h.flatTire === 'nose' ? 'hard' : 'to the ' + h.flatTire}.`);
     if (h.pitotCover) out.push('Pitot cover is on: the airspeed indicator reads zero.');
+    if (this.pre.chocked) out.push('Chocks are still in. It takes a burst of power to hop them.');
+    if (this.ropeTaut) out.push(`Still tied down at the ${this.pre.anchoredSide === 'tail' ? 'tail' : (this.pre.anchoredSide || 'left') + ' wing'}. Shut down and untie it.`);
+    if (this.propBent) out.push('Prop is bent.');
     if (!this.engineRunning) out.push(h.deadBattery ? 'Engine is off and the battery is dead.' : 'Engine is off.');
     if (this.fuel <= 0) out.push('Out of fuel.');
     return out;
   }
 
   emit(type, data = {}) { this.events.push({ type, ...data }); }
+
+  // ----- pre-flight checklist consequences (see src/preflight.js and prep.js PREFLIGHT_EFFECTS) -----
+  // effects: { controlsLocked, noAirspeed, anchored, chocked, propChained, towBarOn, engineStumble,
+  //            fuelSiphon, fuelSurprise, oilPressure, flatTire } (missing = false)
+  // detail: { anchoredSide: 'left' | 'right' | 'tail', flatSide: 'left' | 'right' | 'nose' }
+  applyPreflight(effects = {}, detail = {}) {
+    this.pre = { ...effects, anchoredSide: detail.anchoredSide || null };
+    this.preFired = {}; this.propBent = false; this.anchor = null; this.ropeTaut = false;
+    this.hopT = 0; this.stumbleT = 0; this.oilT = 0; this.powerMul = 1;
+    this.preTiming = { stumbleFor: 60, oilWarn: 25, oilFail: 60 };   // seconds (stumble: at full power)
+    if (effects.controlsLocked) this.holds.gustLock = true;           // existing hold: yoke locked
+    if (effects.noAirspeed) this.holds.pitotCover = true;             // existing hold: IAS reads 0
+    if (effects.flatTire && !this.holds.flatTire) this.holds.flatTire = detail.flatSide || 'left';
+    if ((effects.propChained || effects.towBarOn) && this.engineRunning) this.engineRunning = false;  // must go through startEngine()
+  }
+  preEvent(effect, data = {}) {
+    if (this.preFired[effect]) return;
+    this.preFired[effect] = true; this.emit('preflight', { effect, ...data });
+  }
+  // Per frame: decide what the armed consequences do right now. Sets this.powerMul (thrust factor).
+  preflightTick(dt) {
+    const e = this.pre, T = this.preTiming;
+    this.powerMul = 1;
+    if (this.engineRunning && (this.propBent || e.propChained || e.towBarOn)) { this.engineRunning = false; this.startEngine(); }   // reset() with engine on
+    if (e.controlsLocked && this.onGround && this.airspeed() > this.spec.vRotate * 0.9 && this.pitchDemand > 0.3) this.preEvent('controlsLocked');
+    if (e.noAirspeed && this.onGround && this.airspeed() > 15) this.preEvent('noAirspeed');
+    if (e.flatTire && this.onGround && Math.hypot(this.velocity.x, this.velocity.z) > 2) this.preEvent('flatTire');
+    // water in the fuel: surges at full power for the first minute of it
+    if (e.engineStumble && this.engineRunning && this.throttle > 0.8 && this.stumbleT < T.stumbleFor) {
+      this.stumbleT += dt;
+      if (this.stumbleT > 4) {
+        this.preEvent('engineStumble');
+        const t = this.stumbleT;
+        this.powerMul = Math.sin(t * 2.3) * Math.sin(t * 5.1) > 0.25 ? 0.3 : 0.8;
+      }
+    }
+    if (e.fuelSiphon && !this.onGround && this.engineRunning) this.preEvent('fuelSiphon');
+    if (e.fuelSurprise && this.engineRunning && this.fuel < this.spec.fuelMax * 0.15) this.preEvent('fuelSurprise');
+    // low oil: a warning a while into the flight, then the engine quits if you are still up there
+    if (e.oilPressure && this.engineRunning && !this.onGround) {
+      this.oilT += dt;
+      if (this.oilT > T.oilWarn) this.preEvent('oilPressure');
+      if (this.oilT > T.oilWarn + T.oilFail) { this.engineRunning = false; this.emit('engine-out', { cause: 'oil' }); }
+    }
+  }
+  // What the fuel gauge shows. Skipping the by-eye check on a low plane: the gauges read high until the light.
+  fuelGauge() {
+    return this.pre.fuelSurprise && !this.preFired.fuelSurprise ? Math.min(this.spec.fuelMax, this.fuel + this.spec.fuelMax * 0.35) : this.fuel;
+  }
   drainEvents() { const e = this.events; this.events = []; return e; }
   crash(cause) {
     if (this.crashed) return;
@@ -146,17 +207,19 @@ export class Plane {
     this.throttle = clamp(input.throttle ?? this.throttle, 0, 1);
     this.flaps = clamp(Math.round(input.flaps ?? this.flaps), 0, 3);
     const lock = this.holds.gustLock ? 0 : 1;
+    this.pitchDemand = input.pitch || 0;
     const target = { pitch: clamp(input.pitch || 0, -1, 1) * lock, roll: clamp(input.roll || 0, -1, 1) * lock, rudder: clamp(input.rudder || 0, -1, 1), brake: clamp(input.brake || 0, 0, 1) };
     for (const k in target) this.input[k] = approach(this.input[k], target[k], dt * 6);   // a little stick travel
     this.flapPos = approach(this.flapPos, this.flaps, dt * 0.6);
 
     if (this.crashed) { this.sync(); return; }
+    this.preflightTick(dt);
     const steps = Math.ceil(dt / (1 / 120));
     for (let i = 0; i < steps; i++) this.step(dt / steps);
 
     // fuel
     if (this.engineRunning) {
-      this.fuel = Math.max(0, this.fuel - this.fuelFlowGph() / 3600 * dt * this.fuelScale);
+      this.fuel = Math.max(0, this.fuel - this.fuelFlowGph() / 3600 * dt * this.fuelScale * (this.pre.fuelSiphon ? 2 : 1));
       if (this.fuel <= 0) { this.engineRunning = false; this.emit('engine-out', { cause: 'fuel' }); }
     }
     this.propSpin += (this.engineRunning ? 30 + 160 * this.throttle : this.airspeed() * 0.3) * dt;
@@ -207,7 +270,7 @@ export class Plane {
       force.addScaledVector(right, vb.x * m * 1.5);   // vb.x>0 = moving left → push right
     }
     // thrust
-    if (this.engineRunning) force.addScaledVector(fwd, s.thrust * this.throttle * Math.max(0, 1 - Math.max(0, vb.z) / s.vThrustZero));
+    if (this.engineRunning) force.addScaledVector(fwd, s.thrust * this.throttle * this.powerMul * Math.max(0, 1 - Math.max(0, vb.z) / s.vThrustZero));
 
     // ---- angular rates (body: p roll-right, q nose-up, r yaw-right) ----
     const eff = clamp(V / 25, 0, 1.2);         // control authority grows with airspeed
@@ -251,6 +314,19 @@ export class Plane {
     const gnd = this.groundAt(this.position.x, this.position.z);
     const surf = SURFACES[gnd.surface] || SURFACES.grass;
     let held = this.holds.tieDown || this.holds.chocks;
+    // pre-flight: chocks left in hold it until a sustained burst of power hops them (loud);
+    // one tie-down left on lets it roll to the end of the rope, swinging toward that side, then holds it.
+    const pre = this.pre;
+    if (pre.chocked && this.onGround) {
+      this.hopT = this.engineRunning && this.throttle > 0.7 ? this.hopT + dt : 0;
+      if (this.hopT > 1.2) { pre.chocked = false; this.preEvent('chocked', { noise: true }); }
+      else held = true;
+    }
+    if (pre.anchored && this.onGround) {
+      this.anchor ||= this.position.clone();
+      if (!this.ropeTaut && Math.hypot(this.position.x - this.anchor.x, this.position.z - this.anchor.z) > 1.4) { this.ropeTaut = true; this.preEvent('anchored', { side: pre.anchoredSide }); }
+      if (this.ropeTaut) held = true;
+    }
     if (this.onGround) {
       const f2 = this.fwd(); const r2 = this.right();
       const flatHoriz = new THREE.Vector3(f2.x, 0, f2.z).normalize();
@@ -284,6 +360,7 @@ export class Plane {
       const pull = 0.07 * Math.min(1, along / 4) * (noseDown ? 1 : 0.4);
       if (flat === 'left') yawRate -= pull;
       if (flat === 'right') yawRate += pull;
+      if (pre.anchored) yawRate += (pre.anchoredSide === 'left' ? -0.6 : pre.anchoredSide === 'right' ? 0.6 : 0) * Math.min(1, along / 1.5);
       if (held) {
         if (this.engineRunning && this.throttle > 0.3) { this.strainT += dt; if (this.strainT > 0.6) { this.strainT = -2; this.emit('held', { reasons: this.whyStuck() }); } }
         along = 0; side = 0; yawRate = 0;
@@ -359,6 +436,8 @@ export class Plane {
       altitude: this.position.y, agl: Math.max(0, this.position.y - gnd.height - this.spec.gearHeight),
       vs: this.velocity.y, heading: this.heading, pitch: this.pitch, bank: this.bank, alpha: this.alpha,
       throttle: this.throttle, flaps: this.flaps, flapPos: this.flapPos, fuel: this.fuel, fuelFlowGph: this.fuelFlowGph(),
+      fuelGauge: this.fuelGauge(), power: this.engineRunning ? this.powerMul : 0, oilWarning: !!this.preFired.oilPressure,
+      preflight: { ...this.pre }, propBent: this.propBent,
       endurance: this.fuelFlowGph() > 0 ? this.fuel / this.fuelFlowGph() / this.fuelScale : Infinity, // hours of game time
       engineRunning: this.engineRunning, onGround: this.onGround, surface: gnd.surface,
       stallWarning: this.stallWarning, stalled: this.stalled, crashed: this.crashed,

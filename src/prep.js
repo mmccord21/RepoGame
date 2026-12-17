@@ -258,7 +258,7 @@ export const PREFLIGHT_EFFECTS = {
 };
 const WHEN = {
   tiedown: (job) => job.plane?.parked === 'tiedown',
-  propChain: (job) => !!job.cond?.propChain,
+  propChain: (job) => !!job.cond?.propChain && !job.fixed?.propChain,   // prep may have cut it already
   towed: (job) => !!job.plane?.towed,
   pitotCover: (job) => !!job.plane?.hidden?.pitotCover,
 };
