@@ -1,0 +1,38 @@
+/* Flight tracker terminal (src/trackerui.js). All selectors prefixed trk- so it can't clash with style.css. */
+.trk-overlay { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at 50% 40%, rgba(10, 22, 15, 0.86), rgba(0, 0, 0, 0.93)); user-select: none; }
+.trk-monitor { width: min(1180px, 96vw); height: min(760px, 94vh); display: flex; flex-direction: column;
+  background: #070c09; border: 2px solid #26382c; border-radius: 10px; box-shadow: 0 0 0 6px #121614, 0 20px 60px #000, inset 0 0 40px rgba(55, 214, 122, 0.05);
+  color: #b9f0c8; font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; overflow: hidden; }
+.trk-head { display: flex; align-items: center; gap: 16px; padding: 8px 12px; border-bottom: 1px solid #1d2c22; background: #0a130d; }
+.trk-brand { color: #37d67a; font-weight: 700; letter-spacing: 1px; }
+.trk-tail { color: #f2b134; font-weight: 700; font-size: 15px; letter-spacing: 1px; }
+.trk-dim { color: #6f9a7c; }
+.trk-x { margin-left: auto; padding: 2px 9px; }
+.trk-body { flex: 1; display: flex; min-height: 0; }
+.trk-mapwrap { flex: 1.25; position: relative; border-right: 1px solid #1d2c22; min-width: 0; }
+.trk-map { width: 100%; height: 100%; display: block; }
+.trk-maphint { position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: #4f7a5c; pointer-events: none; }
+.trk-side { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.trk-filter { padding: 6px 10px; border-bottom: 1px solid #1d2c22; color: #8cc49c; min-height: 30px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.trk-mini { padding: 1px 8px; font-size: 11px; margin-left: auto; }
+.trk-tablewrap { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #26382c transparent; }
+.trk-table { width: 100%; border-collapse: collapse; }
+.trk-table th { position: sticky; top: 0; background: #0d1a12; color: #6f9a7c; text-align: left; font-weight: 600; padding: 5px 8px; border-bottom: 1px solid #1d2c22; }
+.trk-table td { padding: 4px 8px; white-space: nowrap; }
+.trk-leg:hover td { background: rgba(242, 177, 52, 0.12); color: #ffe2a3; }
+.trk-dow { color: #f2b134; font-weight: 700; display: inline-block; width: 30px; }
+.trk-table sup { color: #e0a33a; font-size: 9px; margin-left: 1px; }
+.trk-week td { padding: 0; height: 7px; border-bottom: 1px solid #1a271e; }
+.trk-gap td { white-space: normal; color: #8a7a55; font-style: italic; padding: 6px 8px; background: repeating-linear-gradient(135deg, rgba(201,163,74,0.06) 0 6px, transparent 6px 12px);
+  border-top: 1px dashed #4a3f26; border-bottom: 1px dashed #4a3f26; }
+.trk-gap b { color: #c9a34a; font-style: normal; }
+.trk-foot { padding: 6px 10px; font-size: 11px; color: #4f7a5c; border-top: 1px solid #1d2c22; }
+.trk-form { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-top: 1px solid #26382c; background: #0a130d; flex-wrap: wrap; }
+.trk-formtitle { color: #37d67a; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; font-size: 12px; }
+.trk-form label { color: #6f9a7c; display: flex; align-items: center; gap: 6px; }
+.trk-form select { font: inherit; background: #0f1d14; color: #d8f5df; border: 1px solid #2c4434; border-radius: 4px; padding: 4px 6px; }
+.trk-form select[name=field] { max-width: 260px; }
+.trk-msg { color: #8cc49c; font-size: 12px; flex: 1; min-width: 160px; }
+.trk-msg.bad { color: #e0442f; }
+.trk-form button[type=submit] { padding: 6px 16px; }

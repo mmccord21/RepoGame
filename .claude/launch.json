@@ -18,6 +18,12 @@
       "runtimeExecutable": "npx",
       "runtimeArgs": ["vite", "--port", "5183", "--strictPort"],
       "port": 5183
+    },
+    {
+      "name": "tracker-test",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["vite", "--port", "5182", "--strictPort"],
+      "port": 5182
     }
   ]
 }

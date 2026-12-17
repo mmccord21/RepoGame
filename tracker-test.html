@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hook & Haul: flight tracker test</title>
+  <link rel="stylesheet" href="/style.css" />
+  <style>
+    html, body { overflow: auto; user-select: text; }
+    #bench { max-width: 900px; margin: 24px auto; padding: 0 16px; line-height: 1.5; }
+    #bench .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+    #bench input, #bench select { font: inherit; background: #1b1f25; color: #f3efe6; border: 1px solid #333; border-radius: 4px; padding: 5px 8px; }
+    #result { font-family: Consolas, monospace; white-space: pre-wrap; background: #161a1f; padding: 10px; border-radius: 6px; min-height: 40px; }
+    details { margin-top: 18px; } summary { cursor: pointer; color: #f2b134; }
+    #truth { font-family: Consolas, monospace; white-space: pre-wrap; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="bench">
+    <h2>Flight tracker test bench</h2>
+    <p class="dim">Standalone page for <code>src/tracker.js</code> + <code>src/trackerui.js</code>. Not linked from the game.</p>
+    <div class="row">
+      <label>Seed <input id="seed" type="number" value="1" style="width:90px" /></label>
+      <label>Tracking <select id="tracking"><option value="">random</option><option>full</option><option>partial</option></select></label>
+      <label>Getaway <select id="abroad"><option value="">random</option><option value="1">abroad</option><option value="0">domestic</option></select></label>
+      <button id="open">Open tracker</button>
+      <button id="next" class="ghost">Next seed</button>
+    </div>
+    <h3>Last prediction</h3>
+    <div id="result">None yet. Open the tracker and commit a prediction.</div>
+    <details id="dev"><summary>Dev: reveal the hidden routine (answer key)</summary><div id="truth"></div></details>
+  </div>
+  <script type="module">
+    import { generatePlane, mulberry32, scorePrediction, describeRoutine, whereIs, dayLabel, fmtClock } from './src/tracker.js';
+    import { openTracker } from './src/trackerui.js';
+    const $ = (id) => document.getElementById(id);
+    let plane = null;
+
+    function build() {
+      const seed = Number($('seed').value) || 1;
+      const opts = {};
+      if ($('tracking').value) opts.tracking = $('tracking').value;
+      if ($('abroad').value) opts.abroad = $('abroad').value === '1';
+      plane = generatePlane(mulberry32(seed), opts);
+      window.plane = plane;
+      $('truth').textContent = describeRoutine(plane).join('\n');
+      return plane;
+    }
+    function open() {
+      build();
+      openTracker(plane, {
+        onCommit(pred) {
+          const r = scorePrediction(plane, pred);
+          const mid = whereIs(plane, pred.day, (pred.from + pred.to) / 2);
+          $('result').textContent =
+            `${plane.tail}: ${pred.field}, ${dayLabel(plane, pred.day)} ${fmtClock(pred.from)}-${fmtClock(pred.to)}\n` +
+            `=> ${r.outcome.toUpperCase()}${r.caught ? ` (waited ${r.waitHours.toFixed(2)}h, on ground ${r.groundHours.toFixed(2)}h in window)` : ''}\n${r.note}\n` +
+            `[dev] mid-window the plane was: ${mid.state === 'air' ? `in the air ${mid.from} -> ${mid.to}` : `on the ground at ${mid.field}`}`;
+        },
+      });
+    }
+    $('open').onclick = open;
+    $('next').onclick = () => { $('seed').value = Number($('seed').value) + 1; open(); };
+    window.openTrackerFor = (seed) => { $('seed').value = seed; open(); };
+    build();
+    if (new URLSearchParams(location.search).has('open')) open();
+  </script>
+</body>
+</html>
