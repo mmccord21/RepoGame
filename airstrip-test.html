@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hook &amp; Haul: airstrip art test</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font: 13px system-ui, sans-serif; color: #eee; }
+    canvas { display: block; }
+    #ui { position: fixed; top: 10px; left: 10px; background: rgba(15,18,22,.82); padding: 10px 12px; border-radius: 8px; width: 250px; }
+    #ui h1 { font-size: 14px; margin: 0 0 8px; }
+    #ui label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; }
+    #ui input[type=range] { width: 130px; }
+    #ui .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    #ui button { background: #2c3440; color: #eee; border: 1px solid #455; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+    #info { margin-top: 6px; color: #aab; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <h1>Airstrip art test</h1>
+    <label>Time <input id="night" type="range" min="0" max="1" step="0.01" value="1" /></label>
+    <label>Big hangar doors <input id="hdoor" type="range" min="0" max="1" step="0.01" value="0.6" /></label>
+    <label>T-hangar doors <input id="tdoor" type="range" min="0" max="1" step="0.01" value="0.3" /></label>
+    <label>Wind from <input id="wdir" type="range" min="0" max="360" step="1" value="200" /></label>
+    <label>Wind speed <input id="wspd" type="range" min="0" max="1" step="0.01" value="0.6" /></label>
+    <label>Field lights <input id="lights" type="checkbox" checked /></label>
+    <label>Spin prop <input id="prop" type="checkbox" checked /></label>
+    <div class="row">
+      <button data-view="plane">Plane</button>
+      <button data-view="apron">Apron</button>
+      <button data-view="hangars">Hangars</button>
+      <button data-view="runway">Runway</button>
+      <button data-view="sock">Windsock</button>
+    </div>
+    <div id="info"></div>
+  </div>
+  <script type="module" src="/src/airstrip-test.js"></script>
+</body>
+</html>

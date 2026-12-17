@@ -54,6 +54,17 @@
         "--strictPort"
       ],
       "port": 5184
+    },
+    {
+      "name": "airstrip-art",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5185",
+        "--strictPort"
+      ],
+      "port": 5185
     }
   ]
 }

@@ -15,6 +15,14 @@ All by **DanielZhabotinsky** on Sketchfab. Optimized for the web (textures resiz
 | Sports coupe | "Tiara GT '83 - Low poly model" | https://sketchfab.com/3d-models/tiara-gt-83-low-poly-model-8918b07a427443cd8d1b334d9ad213a5 |
 | Van | "Shvan '92 - Low poly model" | https://sketchfab.com/3d-models/shvan-92-low-poly-model-09d718c9cf72401b8534d265a06a803f |
 
+## Plane model — CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+
+| In game | Model | Author | Source |
+|---|---|---|---|
+| Single-engine plane (`public/models/plane.glb`) | "Cessna172" | **KOG_THORNS** (@ioai25312) on Sketchfab | https://sketchfab.com/3d-models/cessna172-d1b15841c29c43d0862667300bad55a4 |
+
+Modified for the game by `scripts/build-plane.mjs`: scaled to real size, most cockpit detail removed and the rest simplified, parts regrouped with hinge pivots, textures resized to 1K WebP, meshopt compression. Tail numbers are painted at runtime.
+
 ## Textures, skies and props — CC0 (no attribution required, credited anyway)
 - Poly Haven (https://polyhaven.com): textures `asphalt_02`, `concrete_pavement`, `sparse_grass`, `gravel_road`, `red_brick`, `weathered_plank_siding`; HDRIs `kloofendal_48d_partly_cloudy_puresky`, `qwantani_dusk_2_puresky`; models `street_lamp_02`, `covered_car`.
 - ambientCG (https://ambientcg.com): `RoofingTiles009`.
