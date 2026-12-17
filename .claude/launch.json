@@ -54,6 +54,17 @@
         "--strictPort"
       ],
       "port": 5184
+    },
+    {
+      "name": "site-refactor",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5181",
+        "--strictPort"
+      ],
+      "port": 5181
     }
   ]
 }
