@@ -1,0 +1,126 @@
+// Stand-alone viewer for the airstrip props and the plane (airstrip-test.html).
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { makeAirstrip, setAirfieldLights } from './airstripmodels.js';
+import { loadPlane } from './planemodel.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(55, 1, 0.3, 3000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+
+const hemi = new THREE.HemisphereLight(0xbfd4ff, 0x40382c, 1);
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.5);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 400 });
+scene.add(hemi, sun, sun.target);
+
+const field = makeAirstrip({ ground: true });
+scene.add(field);
+const A = field.userData.anchors;
+
+// Plane parked on the first tie-down, nose toward the runway (-X).
+const plane = await loadPlane();
+plane.root.position.copy(A.tieDowns[1]);
+plane.root.rotation.y = A.tieDownYaw;
+scene.add(plane.root);
+// A second copy on the runway, ready to roll.
+const plane2 = await loadPlane();
+plane2.root.position.copy(A.runwayEndA).add(new THREE.Vector3(0, 0, 30));
+scene.add(plane2.root);
+document.getElementById('info').textContent =
+  `${plane.source} · span ${plane.dims.x.toFixed(1)} m · length ${plane.dims.z.toFixed(1)} m · height ${plane.dims.y.toFixed(1)} m · prop: ${plane.prop ? 'yes' : 'no'}`;
+
+// Light pools from the bigger fixtures (real lights; the rest only glow).
+const pools = [];
+for (const p of [...field.userData.tHangars.userData.lightSpots.filter((_, i) => i % 2 === 0)]) pools.push(p.clone().applyMatrix4(field.userData.tHangars.matrix));
+for (const p of field.userData.fuel.userData.lightSpots) pools.push(p.clone().applyMatrix4(field.userData.fuel.matrix));
+for (const p of field.userData.fbo.userData.lightSpots) pools.push(p.clone().applyMatrix4(field.userData.fbo.matrix));
+const poolLights = pools.map((p) => {
+  const l = new THREE.PointLight(0xffc27a, 30, 22, 1.6);
+  l.position.copy(p);
+  scene.add(l);
+  return l;
+});
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.9, 0.5, 0.8);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+const $ = (id) => document.getElementById(id);
+const dayCol = new THREE.Color(0x9cc0e4), nightCol = new THREE.Color(0x05070d);
+function applyTime() {
+  const n = +$('night').value;
+  const bg = dayCol.clone().lerp(nightCol, n);
+  scene.background = bg;
+  scene.fog = new THREE.Fog(bg, 300, 1600);
+  sun.intensity = 2.8 * (1 - n) + 0.12 * n;
+  sun.color.set(n > 0.5 ? 0x9fb4ff : 0xfff1dc);
+  hemi.intensity = 1.1 * (1 - n) + 0.12 * n;
+  scene.environmentIntensity = 0.8 * (1 - n) + 0.04 * n;
+  bloom.strength = 0.05 + 0.85 * n;
+  bloom.threshold = n > 0.5 ? 0.8 : 1.0;
+  for (const l of poolLights) l.visible = n > 0.4 && $('lights').checked;
+  field.userData.hangar.userData.interiorLight.intensity = 60 * +$('hdoor').value;
+}
+function applyDoors() {
+  field.userData.hangar.userData.setDoors(+$('hdoor').value);
+  const th = field.userData.tHangars.userData;
+  th.doors.forEach((_, i) => th.setDoor(i, i % 3 === 0 ? +$('tdoor').value : 0));
+  applyTime();
+}
+function applyWind() { field.userData.setWind(THREE.MathUtils.degToRad(+$('wdir').value), +$('wspd').value); }
+$('night').oninput = applyTime;
+$('hdoor').oninput = $('tdoor').oninput = applyDoors;
+$('wdir').oninput = $('wspd').oninput = applyWind;
+$('lights').onchange = () => { setAirfieldLights($('lights').checked); applyTime(); };
+applyDoors(); applyWind();
+
+const views = {
+  plane: () => [plane.root.position.clone().add(new THREE.Vector3(9, 4, -9)), plane.root.position.clone().add(new THREE.Vector3(0, 1.2, 0))],
+  apron: () => [A.apronCenter.clone().add(new THREE.Vector3(-70, 32, 55)), A.apronCenter.clone()],
+  hangars: () => [A.hangarDoor.clone().add(new THREE.Vector3(-28, 12, 30)), A.hangarDoor.clone().add(new THREE.Vector3(-4, 3, -22))],
+  runway: () => [A.runwayEndA.clone().add(new THREE.Vector3(0, 25, -90)), A.runwayEndA.clone().add(new THREE.Vector3(0, 0, 200))],
+  sock: () => [A.windsock.clone().add(new THREE.Vector3(10, 6, 10)), A.windsock.clone().add(new THREE.Vector3(0, 5, 0))],
+};
+function setView(k) { const [p, t] = views[k](); camera.position.copy(p); controls.target.copy(t); controls.update(); }
+document.querySelectorAll('[data-view]').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+setView(new URLSearchParams(location.search).get('view') || 'apron');
+const q = new URLSearchParams(location.search);
+if (q.has('night')) { $('night').value = q.get('night'); applyTime(); }
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h); composer.setSize(w, h);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const t = clock.getElapsedTime();
+  field.userData.update(t);
+  if ($('prop').checked) for (const p of [plane, plane2]) p.spinProp?.(t * 140);
+  sun.position.copy(controls.target).add(new THREE.Vector3(60, 120, 40));
+  sun.target.position.copy(controls.target);
+  controls.update();
+  composer.render();
+});
+window.__airstrip = { field, plane, scene, camera, setView };
