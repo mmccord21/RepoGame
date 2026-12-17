@@ -34,16 +34,17 @@ scene.add(field);
 const A = field.userData.anchors;
 
 // Plane parked on the first tie-down, nose toward the runway (-X).
-const plane = await loadPlane();
-plane.root.position.copy(A.tieDowns[1]);
+const plane = await loadPlane(undefined, { tailNumber: 'N4127K' });
+// line the main wheels up with the tie-down spot
 plane.root.rotation.y = A.tieDownYaw;
+plane.root.position.copy(A.tieDowns[1]).add(new THREE.Vector3(0, 0, -plane.mainGearZ).applyAxisAngle(new THREE.Vector3(0, 1, 0), A.tieDownYaw));
 scene.add(plane.root);
 // A second copy on the runway, ready to roll.
-const plane2 = await loadPlane();
+const plane2 = await loadPlane(undefined, { tailNumber: 'N58JX' });
 plane2.root.position.copy(A.runwayEndA).add(new THREE.Vector3(0, 0, 30));
 scene.add(plane2.root);
 document.getElementById('info').textContent =
-  `${plane.source} · span ${plane.dims.x.toFixed(1)} m · length ${plane.dims.z.toFixed(1)} m · height ${plane.dims.y.toFixed(1)} m · prop: ${plane.prop ? 'yes' : 'no'}`;
+  `${plane.source} · span ${plane.dims.x.toFixed(1)} m · length ${plane.dims.z.toFixed(1)} m · height ${plane.dims.y.toFixed(1)} m · prop: ${plane.parts.prop ? 'yes' : 'no'}`;
 
 // Light pools from the bigger fixtures (real lights; the rest only glow).
 const pools = [];
@@ -89,7 +90,7 @@ function applyWind() { field.userData.setWind(THREE.MathUtils.degToRad(+$('wdir'
 $('night').oninput = applyTime;
 $('hdoor').oninput = $('tdoor').oninput = applyDoors;
 $('wdir').oninput = $('wspd').oninput = applyWind;
-$('lights').onchange = () => { setAirfieldLights($('lights').checked); applyTime(); };
+$('lights').onchange = () => { setAirfieldLights($('lights').checked); plane.setLights($('lights').checked); plane2.setLights($('lights').checked); applyTime(); };
 applyDoors(); applyWind();
 
 const views = {
@@ -97,6 +98,7 @@ const views = {
   apron: () => [A.apronCenter.clone().add(new THREE.Vector3(-70, 32, 55)), A.apronCenter.clone()],
   hangars: () => [A.hangarDoor.clone().add(new THREE.Vector3(-28, 12, 30)), A.hangarDoor.clone().add(new THREE.Vector3(-4, 3, -22))],
   runway: () => [A.runwayEndA.clone().add(new THREE.Vector3(0, 25, -90)), A.runwayEndA.clone().add(new THREE.Vector3(0, 0, 200))],
+  plane2: () => [plane2.root.position.clone().add(new THREE.Vector3(-8, 3.5, -9)), plane2.root.position.clone().add(new THREE.Vector3(0, 1.3, 0))],
   sock: () => [A.windsock.clone().add(new THREE.Vector3(10, 6, 10)), A.windsock.clone().add(new THREE.Vector3(0, 5, 0))],
 };
 function setView(k) { const [p, t] = views[k](); camera.position.copy(p); controls.target.copy(t); controls.update(); }
@@ -117,10 +119,13 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const t = clock.getElapsedTime();
   field.userData.update(t);
-  if ($('prop').checked) for (const p of [plane, plane2]) p.spinProp?.(t * 140);
+  if ($('prop').checked) for (const p of [plane, plane2]) p.spinProp(t * 140);
+  // wiggle the controls on the runway plane so the hinges can be checked
+  plane2.setControls({ aileron: Math.sin(t * 1.3), elevator: Math.sin(t * 0.9), rudder: Math.sin(t * 0.7), flaps: (Math.sin(t * 0.5) + 1) / 2 });
+  plane.update(t); plane2.update(t);
   sun.position.copy(controls.target).add(new THREE.Vector3(60, 120, 40));
   sun.target.position.copy(controls.target);
   controls.update();
   composer.render();
 });
-window.__airstrip = { field, plane, scene, camera, setView };
+window.__airstrip = { field, plane, plane2, scene, camera, controls, setView };
