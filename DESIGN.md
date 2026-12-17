@@ -229,7 +229,7 @@ Planned as three waves so several agents can work at once, each on its own git b
 - **Site-system refactor** of `main.js`: town and lake become separate site modules sharing the player, people, heat and prep systems. Owns `main.js`, `world.js`, `lake.js`, new `src/sites/`. No gameplay changes; the game must play the same afterwards
 - **Flight tracker** (pure logic + UI panel): plane routine generator (`plane.routine`, partial tracking, gaps, fuel stops), 30-day history terminal (map + table), committing a prediction (field, day, time window). New `src/tracker.js`
 - **Arcade flight model** in a standalone test page: taxi with nosewheel and brakes, throttle/pitch/roll, takeoff speed, stall warning, fuel burn, glideslope landing assist. New `src/flight.js`, `flight-test.html`
-- **Plane case data**: plane condition items for `prep.js` (keys location, gust lock, tie-downs, pitot covers, logbooks, expired inspection), fee bands for planes, travel costs and liens in the P&L. Owns `prep.js`, `calls.js`, `jobs.js`
+- **Plane case data** ✅ built 2026-12-17 (see `tools/plane-cases.mjs`): plane condition items for `prep.js` (keys location, gust lock, tie-downs, pitot covers, logbooks, expired inspection), fee bands for planes, travel costs and liens in the P&L. Owns `prep.js`, `calls.js`, `jobs.js`
 - *(Optional)* **Art**: a single-engine plane hero model and airstrip props (hangars, fuel pump, FBO shack, windsock) in Blender, exported to `public/models/`
 
 *Wave 2, after the refactor lands:*

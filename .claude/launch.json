@@ -4,26 +4,56 @@
     {
       "name": "repogame",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 5173
     },
     {
       "name": "repogame-alt",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["vite", "--port", "5174", "--strictPort", "--bypass-lock"],
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5174",
+        "--strictPort",
+        "--bypass-lock"
+      ],
       "port": 5174
     },
     {
       "name": "flight-test",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["vite", "--port", "5183", "--strictPort"],
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5183",
+        "--strictPort"
+      ],
       "port": 5183
     },
     {
       "name": "tracker-test",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["vite", "--port", "5182", "--strictPort"],
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5182",
+        "--strictPort"
+      ],
       "port": 5182
+    },
+    {
+      "name": "repogame-planedata",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "../../../node_modules/vite/bin/vite.js",
+        "--port",
+        "5184",
+        "--strictPort"
+      ],
+      "port": 5184
     }
   ]
 }

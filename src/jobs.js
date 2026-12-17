@@ -16,7 +16,11 @@ export const CLIENTS = {
   apex: { name: 'Apex Auto Finance', blurb: 'Subprime lender. Pays well, debtors are slippery.', contact: 'Trent Vickers', role: 'collections manager', pct: [5, 7], tough: 0.2 },
   valley: { name: 'Valley Title Loans', blurb: 'Direct contract.', contact: 'Bobby Ray Sutton', role: 'owner', pct: [4.5, 6], tough: 0.1 },
   lakeshore: { name: 'Lakeshore Marine Credit', blurb: 'Boat loans. Big fees — boats live at the marina, behind locked gates and nosy neighbors.', contact: 'Maureen Kessler', role: 'marine recovery', pct: [8, 12], tough: 0.1 },
+  // Plane lenders. pct here is the band for single-engine pistons; PLANE_CLASSES lowers it for bigger iron.
+  gulfAir: { name: 'Gulf Coast Aviation Credit', blurb: 'Aircraft loans across the South. Fair, slow to pay expenses.', contact: 'Dwight Ambler', role: 'aviation recovery', pct: [7, 10], tough: 0.1, plane: true },
+  prairieAir: { name: 'Prairie Sky Finance', blurb: 'Small lender, older planes, owners who know every mechanic in the county.', contact: 'Lorna Quist', role: 'special assets', pct: [7, 10], tough: 0.15, plane: true },
 };
+export const PLANE_CLIENTS = Object.keys(CLIENTS).filter((k) => CLIENTS[k].plane);
 
 const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
 const he = (d) => (d.gender === 'f' ? 'she' : 'he');
@@ -110,6 +114,92 @@ function boatKnock(job, world, place, hours, rng) {
   return { speaker: place.kind === 'home' ? 'Resident' : 'Someone inside', text: pick(rng, [`"A boat? No idea, pal."`, `"Never heard of ${him(d)}."`, `"Try the marina, maybe?"`]) };
 }
 
+// ---- Planes (Phase C) ----
+// Fee bands by class (DESIGN §3): pistons pay the top of the 4–10% band, jets the bottom, but on millions.
+export const PLANE_CLASSES = {
+  piston: { label: 'single-engine piston', pct: [7, 10] },
+  twin: { label: 'piston twin', pct: [6, 8.5] },
+  turboprop: { label: 'turboprop', pct: [5, 7.5] },
+  jet: { label: 'jet', pct: [4, 6] },
+};
+// Generic types (no makes or models). Numbers are what the flight model and fuel planning need.
+// value: [lo, hi] recovery value. fuelGal: usable. burnGph at cruise. Speeds in knots.
+export const PLANE_TYPES = {
+  trainer: { cls: 'piston', label: 'two-seat trainer', value: [60000, 95000], seats: 2, gear: 'fixed', tailwheel: false,
+    fuelGal: 26, burnGph: 6, cruiseKts: 100, stallKts: 45, rotateKts: 55, rangeNm: 380, minRunwayFt: 1600 },
+  taildragger: { cls: 'piston', label: 'two-seat taildragger', value: [60000, 120000], seats: 2, gear: 'fixed', tailwheel: true,
+    fuelGal: 36, burnGph: 7, cruiseKts: 95, stallKts: 40, rotateKts: 50, rangeNm: 420, minRunwayFt: 1400 },
+  highWing: { cls: 'piston', label: 'four-seat high-wing', value: [90000, 170000], seats: 4, gear: 'fixed', tailwheel: false,
+    fuelGal: 53, burnGph: 9, cruiseKts: 120, stallKts: 48, rotateKts: 60, rangeNm: 600, minRunwayFt: 2000 },
+  lowWing: { cls: 'piston', label: 'four-seat low-wing retractable', value: [140000, 250000], seats: 4, gear: 'retract', tailwheel: false,
+    fuelGal: 64, burnGph: 11, cruiseKts: 150, stallKts: 55, rotateKts: 67, rangeNm: 750, minRunwayFt: 2400 },
+};
+export const PLANE_COLORS = [{ name: 'White/red', hex: 0xf2f2ee, trim: 0xb3261e }, { name: 'White/blue', hex: 0xf2f2ee, trim: 0x1d2c52 },
+  { name: 'Cream/brown', hex: 0xe8dcc0, trim: 0x5a3a22 }, { name: 'Yellow', hex: 0xe8b923, trim: 0x1a1a1a }, { name: 'White/green', hex: 0xf2f2ee, trim: 0x1f6b3a }];
+
+// US-style tail number: N + 1–5 characters, starting with a digit 1–9.
+export function makeTailNumber(rng) {
+  const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ', d = () => Math.floor(rng() * 10);
+  const shape = pick(rng, ['dddLL', 'ddddL', 'dddL', 'dddd', 'ddLL']);
+  let s = String(1 + Math.floor(rng() * 9));
+  for (const ch of shape.slice(1)) s += ch === 'd' ? d() : pick(rng, L);
+  return `N${s}`;
+}
+
+// Plane repo. The plane lives at an airfield (sites come with Wave 2). The owner still has a town address you can knock on.
+// `job.plane` holds the plane-only facts; the flight tracker fills in `job.plane.routine` and `job.plane.tracking`.
+export function generatePlaneJob(world, rng, { tier = 1, client = null, type = null } = {}) {
+  client ||= pick(rng, PLANE_CLIENTS);
+  const debtor = makeDebtor(rng);
+  const types = tier >= 3 ? ['lowWing', 'lowWing', 'highWing'] : tier === 2 ? ['highWing', 'lowWing', 'taildragger'] : ['trainer', 'highWing', 'taildragger'];
+  const model = type || pick(rng, types), T = PLANE_TYPES[model];
+  const color = pick(rng, PLANE_COLORS);
+  const year = 1968 + Math.floor(rng() * 45);
+  const tail = makeTailNumber(rng);
+  // Older airframes sit at the low end of the range. Rounded to $1,000.
+  const age = (year - 1968) / 45;
+  const value = Math.round((T.value[0] + (T.value[1] - T.value[0]) * (0.25 * rng() + 0.75 * age * (0.7 + 0.3 * rng()))) / 1000) * 1000;
+  const homes = world?.places?.filter((p) => p.kind === 'home') || [];
+  const listedHome = homes.length ? pick(rng, homes) : null;
+  const job = {
+    id: `job${Math.floor(rng() * 1e9)}`,
+    seed: Math.floor(rng() * 1e9),
+    kind: 'plane', client, tier, debtor,
+    vehicle: { plane: true, model, cls: T.cls, color: color.hex, trim: color.trim, colorName: color.name, year,
+      plate: tail, tail, desc: `${color.name} ${year} ${T.label}` },
+    value, pct: 0, fee: 0,
+    plane: {
+      homeField: null,            // airfield id, set by the tracker / site (Wave 2)
+      hangar: null,               // e.g. 'C-14' once hangar lease records are found
+      parked: null,               // 'hangar' | 'tiedown', rolled with the condition sheet
+      routine: null, tracking: null,
+    },
+    places: { listedHome: listedHome?.id || null, residence: listedHome?.id || null, work: null, hangout: null },
+    schedule: [], spots: {},      // planes don't follow the town car schedule; vehicleLocation() returns null
+    leads: listedHome ? [listedHome.id] : [], visited: {}, notes: [], roles: {}, windows: [],
+    plateKnown: true, spooked: 0, status: 'active',
+    deadlineDays: tier + 4,       // planes take travel; lenders know it
+  };
+  if (listedHome) learn(job, listedHome.id, "Owner's last known address");
+  job.notes.push(`Case opened: ${job.vehicle.desc}, tail number ${tail}. Registered owner ${debtor.name}${listedHome ? `, last known address ${listedHome.name}` : ''}.`);
+  return job;
+}
+
+function planeKnock(job, world, place, hours, rng) {
+  const d = job.debtor;
+  job.visited[place.id] = (job.visited[place.id] || 0) + 1;
+  if (place.id === job.places.listedHome) {
+    if (inHours(hours, [18, 23]) && rng() < 0.5) {
+      job.spooked++;
+      return { speaker: 'Behind the door', text: `"Who's asking?" The porch light goes off. ${d.first} is home, and now ${he(d)} knows somebody is asking about the plane.`, spooked: true };
+    }
+    const note = `Neighbor: ${d.first} is "always out at the airport" and gone most weekends.`;
+    if (!job.notes.includes(note)) job.notes.push(note);
+    return { speaker: 'Neighbor', text: `"${d.first}? Flies that little ${job.vehicle.colorName.toLowerCase()} plane. Gone every weekend, comes back Sunday night sunburned. Couldn't tell you which airport."` };
+  }
+  return { speaker: place.kind === 'home' ? 'Resident' : 'Someone inside', text: pick(rng, [`"A plane? Do I look like I know anybody with a plane?"`, `"Never heard of ${him(d)}."`, `"Try the airport, pal."`]) };
+}
+
 export function makePlate(rng) {
   const L = 'ABCDEFGHJKLMNPRSTUVWXYZ';
   const n = () => Math.floor(rng() * 10);
@@ -131,15 +221,20 @@ export function fmtHour(h) {
 }
 const hr = (h) => fmtHour(h).replace(':00', '');
 
-// Build one job. `tier` 1..3 controls how twisty the recon is.
-export function generateJob(world, rng, { client = 'rick', tier = 1 } = {}) {
-  const P = world.places;
-  const of = (...kinds) => P.filter((p) => kinds.includes(p.kind));
+function makeDebtor(rng) {
   const debtor = {
     first: pick(rng, FIRST), last: pick(rng, LAST),
   };
   debtor.gender = ['Tanya', 'Shawna', 'Crystal', 'Brandy', 'Renee', 'Tiffany', 'Rhonda', 'Misty'].includes(debtor.first) ? 'f' : 'm';
   debtor.name = `${debtor.first} ${debtor.last}`;
+  return debtor;
+}
+
+// Build one job. `tier` 1..3 controls how twisty the recon is.
+export function generateJob(world, rng, { client = 'rick', tier = 1 } = {}) {
+  const P = world.places;
+  const of = (...kinds) => P.filter((p) => kinds.includes(p.kind));
+  const debtor = makeDebtor(rng);
 
   const modelIds = Object.keys(CAR_MODELS);
   const model = tier >= 3 && rng() < 0.5 ? 'coupe' : pick(rng, modelIds);
@@ -238,6 +333,7 @@ function addLead(job, placeId, note) {
 // Talking to someone at a place's door. Returns {speaker, text, spooked?}
 export function knock(job, world, place, hours, rng) {
   if (job.kind === 'boat') return boatKnock(job, world, place, hours, rng);
+  if (job.kind === 'plane') return planeKnock(job, world, place, hours, rng);
   const d = job.debtor;
   const byId = (id) => world.places.find((p) => p.id === id);
   const work = byId(job.places.work);
