@@ -32,6 +32,12 @@
         "--strictPort"
       ],
       "port": 5184
+    },
+    {
+      "name": "tracker-test",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["vite", "--port", "5182", "--strictPort"],
+      "port": 5182
     }
   ]
 }
