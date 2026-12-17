@@ -135,7 +135,8 @@ function populateTown(seed) {
   for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
   const models = Object.keys(CAR_MODELS);
   let n = 0;
-  const decoys = job && !job.hooked && job.kind !== 'boat' ? 3 : 0;   // boat look-alikes are handled by the lake site
+  const carJob = job && job.kind !== 'boat' && job.kind !== 'plane';   // boats and planes are handled by their own sites
+  const decoys = carJob && !job.hooked ? 3 : 0;
   for (const { p, s } of spots) {
     if (n >= G.quality.parked) break;
     if (p.kind === 'impound' && r() < 0.5) continue;
@@ -146,7 +147,7 @@ function populateTown(seed) {
     n++;
   }
   if (pendingBatch.length) { parkedBatch = buildParkedBatch(pendingBatch); G.scene.add(parkedBatch); }
-  if (job && job.kind !== 'boat') spawnTarget();
+  if (carJob) spawnTarget();
 }
 
 function spawnTarget() {

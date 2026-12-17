@@ -1,12 +1,12 @@
 // Flight school site: Westfield Flight School, on a grass field WEST of town at the end of
-// Airport Rd (4th Ave carried on past the town edge). Lessons are purchases at the front desk;
+// Flight School Rd (4th Ave carried on past the town edge). Lessons are purchases at the front desk;
 // each is a short guided flight in the 'plane' ride mode (src/flight.js), and the checkride is
 // the full tutorial (taxi, takeoff, traffic pattern, landing) that grants the pilot certificate:
 // G.state.licenses.pilot = true, which is what calls.js canFlyPlanes() reads. Saved with the
 // rest of the career (state.js keeps any field on G.state).
 //
 // Layout (world metres, +X toward town, +Z toward the lake):
-//   Airport Rd     z = 0, from the town's west edge to the school lot
+//   Flight School Rd     z = 0, from the town's west edge to the school lot
 //   School + lot   x ≈ -420..-370, z ≈ -26..8 (a Place: 'flightschool')
 //   Apron          centred (-430, 40); the trainer sits on a tie-down facing the taxiway
 //   Taxiway        x = -420, from the apron up to the runway
@@ -167,7 +167,7 @@ export const flightschool = {
 function buildField() {
   const world = G.world, scene = G.scene, B2 = world.B2;
 
-  // Gap in the town's west boundary for Airport Rd (z = 0), and no trees on the road.
+  // Gap in the town's west boundary for Flight School Rd (z = 0), and no trees on the road.
   const wi = world.colliders.findIndex((c) => c.maxX === -B2 && c.minX === -B2 - 10 && c.minZ < 0 && c.maxZ > 0);
   if (wi >= 0) {
     const w = world.colliders[wi];
@@ -194,12 +194,12 @@ function buildField() {
   under.rotation.x = -Math.PI / 2; under.position.set(-1200, -0.6, 0);
   scene.add(under);
 
-  // Airport Rd: 4th Ave continues west to the school.
+  // Flight School Rd: 4th Ave continues west to the school.
   const roadFrom = -405, roadTo = -world.edge;
   const road = new THREE.Mesh(new THREE.PlaneGeometry(roadTo - roadFrom, 14), new THREE.MeshLambertMaterial({ color: 0x4e4f51 }));
   road.rotation.x = -Math.PI / 2; road.position.set((roadFrom + roadTo) / 2, 0.022, 0); road.receiveShadow = true;
   scene.add(road);
-  world.roads.push({ name: 'Airport Rd', axis: 'x', coord: 0, from: roadFrom, to: roadTo, width: 14, spur: true });
+  world.roads.push({ name: 'Flight School Rd', axis: 'x', coord: 0, from: roadFrom, to: roadTo, width: 14, spur: true });
 
   // The field itself.
   field = new THREE.Group();
@@ -239,7 +239,7 @@ function buildField() {
   const parking = [];
   for (let k = 0; k < 4; k++) parking.push({ x: -372, z: -21 + k * 3.4, rot: -Math.PI / 2 });
   world.places.push({
-    id: 'flightschool', name: 'Westfield Flight School', kind: 'school', address: '1 Airport Rd', lot,
+    id: 'flightschool', name: 'Westfield Flight School', kind: 'school', address: '1 Flight School Rd', lot,
     door: { x: DOOR.x, z: DOOR.z }, parking, open: [7, 19], witnesses: 1,
   });
 }
