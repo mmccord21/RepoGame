@@ -76,6 +76,17 @@
         "--strictPort"
       ],
       "port": 5185
+    },
+    {
+      "name": "airstrip-site",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "../../../node_modules/vite/bin/vite.js",
+        "--port",
+        "5186",
+        "--strictPort"
+      ],
+      "port": 5186
     }
   ]
 }
