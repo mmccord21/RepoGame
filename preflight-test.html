@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hook &amp; Haul: pre-flight walk-around test</title>
+  <link rel="stylesheet" href="/style.css" />
+  <style>
+    #pt { position: fixed; inset: 0; pointer-events: none; font-variant-numeric: tabular-nums; }
+    #pt .panel { position: absolute; }
+    #job { top: 12px; left: 12px; width: 270px; pointer-events: auto; font-size: 12.5px; line-height: 1.55; }
+    #job h4 { margin: 0 0 4px; font-size: 11px; letter-spacing: 1.5px; opacity: .7; }
+    #job .facts span { display: inline-block; margin: 1px 4px 1px 0; padding: 0 6px; border-radius: 4px; background: #2a3038; }
+    #job .facts span.bad { background: #6b2620; }
+    #job button { padding: 3px 8px; font-size: 12px; margin: 4px 3px 0 0; }
+    #job label { display: flex; gap: 6px; align-items: center; cursor: pointer; margin-top: 4px; }
+    #fly { bottom: 14px; right: 12px; width: 280px; display: none; line-height: 1.6; }
+    #fly .big { font-size: 24px; font-weight: 700; }
+    #fly .row { display: flex; justify-content: space-between; align-items: baseline; }
+    #fly .lbl { opacity: .6; font-size: 11px; letter-spacing: 1px; }
+    #lights { display: flex; gap: 5px; margin-top: 4px; flex-wrap: wrap; }
+    #lights span { font-size: 10px; font-weight: 700; letter-spacing: 1px; padding: 1px 6px; border-radius: 3px; background: #2a3038; opacity: .35; }
+    #lights span.on { background: #c0261c; opacity: 1; animation: blink .4s infinite alternate; }
+    #lights span.amber.on { background: #c98a12; }
+    @keyframes blink { from { opacity: 1 } to { opacity: .45 } }
+    #armed { margin-top: 6px; font-size: 11.5px; }
+    #armed div { color: #e0544a; }
+    #msg { top: 64px; left: 50%; transform: translateX(-50%); max-width: 600px; text-align: center; white-space: pre-line; font-size: 15px; }
+    #msg.warn { color: #f2b134; font-weight: 600; }
+    #help { bottom: 14px; left: 12px; font-size: 12px; line-height: 1.6; max-width: 380px; }
+    #help b { color: #f2b134; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="pt">
+    <div id="job" class="panel">
+      <h4>TEST JOB · seed <span id="seed"></span></h4>
+      <div id="jobDesc"></div>
+      <div class="facts" id="facts"></div>
+      <label><input type="checkbox" id="showHidden" checked> Show hidden facts (spoilers)</label>
+      <div>
+        <button id="reroll">Reroll job (N)</button><button id="restart">Restart walk-around</button>
+        <button id="doAll" class="ghost">Do every item</button><button id="go" class="ghost">Depart (Enter)</button>
+      </div>
+      <div id="result" class="small dim" style="margin-top:6px"></div>
+    </div>
+    <div id="fly" class="panel">
+      <div class="row"><span class="lbl">AIRSPEED</span><span><span id="ias" class="big">0</span> kt</span></div>
+      <div class="row"><span class="lbl">ALTITUDE</span><span><span id="alt" class="big">0</span> ft</span></div>
+      <div class="row small"><span>Throttle <span id="thr">0</span>%</span><span>Flaps <span id="flaps">0</span>°</span></div>
+      <div class="row small"><span>Fuel gauge <span id="fuel">0</span> gal</span><span id="eng"></span></div>
+      <div id="lights"><span id="lStall">STALL</span><span id="lOil">OIL PRESS</span><span id="lFuel" class="amber">LOW FUEL</span><span id="lPower" class="amber">POWER</span><span id="lHeld" class="amber">HELD</span></div>
+      <div id="armed"></div>
+    </div>
+    <div id="msg" class="panel" style="display:none"></div>
+    <div id="help" class="panel"></div>
+  </div>
+  <script type="module" src="/src/preflighttest.js"></script>
+</body>
+</html>
