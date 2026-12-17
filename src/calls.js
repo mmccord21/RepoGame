@@ -1,8 +1,9 @@
 // The call: lenders (and Rick) phone you with a file. They quote the recovery value and a fee
 // percentage, give you a vague clue, and you can push back once. Pure logic, no DOM.
 
-import { CLIENTS, generateJob, generateBoatJob, pronouns } from './jobs.js';
+import { CLIENTS, generateJob, generateBoatJob, generatePlaneJob, PLANE_CLASSES, pronouns } from './jobs.js';
 import { trustOf } from './company.js';
+import { rollTrip, tripEstimate } from './prep.js';
 
 const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
 const half = (x) => Math.round(x * 2) / 2;                 // percentages move in 0.5% steps
@@ -42,8 +43,55 @@ export function makeClue(job, world, rng) {
   return options[0].c;
 }
 
-// One incoming file. Before you own a truck, only Rick calls.
-export function makeCallJob(world, rng, state, { client = null } = {}) {
+// Planes unlock with the pilot certificate (flight school, Wave 2). Nothing sets these yet.
+export const canFlyPlanes = (state) => !!(state.licenses?.pilot || state.upgrades?.pilotCert);
+
+// Plane fee terms (DESIGN §3): 4–10% by class, lower for jets. Premiums for rush, cross-border and a dangerous owner.
+export const PLANE_PREMIUM = { rush: 1.5, crossBorder: 1, dangerous: 1 };
+export function planeTerms(job, rng) {
+  const [lo, hi] = PLANE_CLASSES[job.vehicle.cls || 'piston'].pct;
+  let pct = half(lo + rng() * (hi - lo) - (CLIENTS[job.client]?.tough || 0) * 2);
+  job.basePct = pct;
+  job.premiums = Object.keys(PLANE_PREMIUM).filter((k) => job[k]);
+  for (const k of job.premiums) pct += PLANE_PREMIUM[k];
+  job.pct = Math.min(13, half(pct));
+  job.fee = feeOf(job);
+  return job;
+}
+
+// One plane file, fully termed: debtor, plane, value, %, trip. Condition sheet is rolled when the case opens (prep.rollCase).
+export function makePlaneCall(world, rng, state, { client = null, tier = null } = {}) {
+  tier ||= state.rep >= 40 ? pick(rng, [2, 3, 3]) : state.rep >= 25 ? pick(rng, [1, 2, 2]) : pick(rng, [1, 1, 2]);
+  const job = generatePlaneJob(world, rng, { tier, client });
+  if (tier >= 2 && rng() < 0.2) job.crossBorder = true;
+  if (rng() < 0.08 + 0.05 * tier) job.dangerous = true;
+  if ((trustOf(state, job.client) >= 2 || state.rep >= 30) && rng() < 0.25) {
+    job.rush = true;
+    job.deadlineDays = Math.max(2, job.deadlineDays - 3);
+  }
+  planeTerms(job, rng);
+  rollTrip(job, rng);
+  job.behind = 3 + Math.floor(rng() * 6);
+  job.clue = makePlaneClue(job, rng);
+  return job;
+}
+
+export function makePlaneClue(job, rng) {
+  const d = job.debtor, { he, He, his, His } = pronouns(d);
+  const options = [];
+  if (job.crossBorder) options.push({ w: 4, c: { text: `We think it's been flying out of Mexico. It comes back across now and then. You can't touch it down there.`, note: `Lender thinks it flies out of Mexico. Catch it on this side of the border.` } });
+  if (job.dangerous) options.push({ w: 4, c: { text: `Fair warning: the last agent who went out to ${his} hangar got run off with a shotgun. That's why the rate is what it is.`, note: `Owner ran the last agent off with a shotgun.` } });
+  options.push({ w: 3, c: { text: `We've got fuel receipts from a little strip two counties over, every other weekend. Means something, I just don't know what.`, note: `Fuel receipts from an out-of-county strip, every other weekend.` } });
+  options.push({ w: 2, c: { text: `${His} hangar rent at the home field is three months unpaid too. The field manager might be friendly.`, note: `Hangar rent unpaid. Field manager may talk.` } });
+  options.push({ w: 2, c: { text: `${He} told us it's down for maintenance. Maybe that's even true. Maybe ${he}'s just hiding it in somebody's shop.`, note: `Owner claims the plane is in for maintenance.` } });
+  let r = rng() * options.reduce((a, o) => a + o.w, 0);
+  for (const o of options) { if ((r -= o.w) < 0) return o.c; }
+  return options[0].c;
+}
+
+// One incoming file. Before you own a truck, only Rick calls. opts.kind = 'plane' forces a plane file.
+export function makeCallJob(world, rng, state, { client = null, kind = null } = {}) {
+  if (kind === 'plane' || (client === null && canFlyPlanes(state) && rng() < 0.5)) return makePlaneCall(world, rng, state, { client });
   const own = !!state.upgrades.ownTruck;
   let tier = 1;
   if (own) tier = state.rep >= 12 ? pick(rng, [2, 3, 3]) : state.rep >= 5 ? pick(rng, [1, 2, 2]) : pick(rng, [1, 1, 2]);
@@ -91,15 +139,22 @@ export function openingLines(job, state, mode = 'ring') {
       callback: `${c.contact} here. Thanks for getting back to me. That file's still open.`,
       outgoing: `${c.contact}. Funny, I was just about to call you.` }[mode] || `${c.contact} at ${c.name}.`;
     them(hello);
-    if (job.kind === 'boat') them(`${v.desc}. Hull ID ${v.plate}. Owner's ${d.name}, ${job.behind} months behind on the note.`);
+    if (job.kind === 'plane') {
+      them(`${v.desc}. Tail number ${v.tail}. Registered owner is ${d.name}, ${job.behind} months behind on the note.`);
+      const why = { rush: "it's a rush job", crossBorder: 'it keeps crossing the border', dangerous: 'the owner has a temper and a shotgun' };
+      if (job.premiums?.length) them(`The rate's up because ${job.premiums.map((k) => why[k]).join(', and ')}.`);
+      them(`It's worth about ${money(job.value)} to us. We pay ${pctStr(job.pct)}. That's ${money(job.fee)} when it's on our ramp, within ${dayWord}. Travel's on you, same as always.`);
+    } else if (job.kind === 'boat') them(`${v.desc}. Hull ID ${v.plate}. Owner's ${d.name}, ${job.behind} months behind on the note.`);
     else them(`${d.name}. ${v.desc}, plate ${v.plate}. ${job.behind} payments behind and not picking up.`);
-    them(`${job.rush ? 'This one is hot. The board is asking about it. ' : ''}It's worth about ${money(job.value)} to us. We pay ${pctStr(job.pct)}. That's ${money(job.fee)} if it's on our lot within ${dayWord}.`);
+    if (job.kind !== 'plane') them(`${job.rush ? 'This one is hot. The board is asking about it. ' : ''}It's worth about ${money(job.value)} to us. We pay ${pctStr(job.pct)}. That's ${money(job.fee)} if it's on our lot within ${dayWord}.`);
   }
   if (job.clue) them(job.clue.text);
   return L;
 }
 
-// Push back once. ask: pct1 | pct2 | day | rickCut. Mutates the job's terms on success.
+// Push back once. ask: pct1 | pct2 | day | expenses | rickCut. Mutates the job's terms on success.
+// 'expenses': instead of a higher %, ask the lender to advance the travel money and cover expenses (sets job.expenses;
+// prep.settleExpenses squares it up at the end). Lenders like this better than a higher rate.
 export function negotiate(job, state, ask, rng) {
   const c = CLIENTS[job.client];
   if (ask === 'rickCut') {
@@ -117,6 +172,19 @@ export function negotiate(job, state, ask, rng) {
       return { result: 'yes', you, them: pick(rng, [`Fine. ${job.deadlineDays} days. Don't make me regret it.`, `I can live with that. You've got ${job.deadlineDays} days.`]) };
     }
     return { result: 'firm', you, them: job.rush ? `It's a rush file. The deadline is the deadline.` : `Deadline's set by people above me. Take it or leave it.` };
+  }
+  if (ask === 'expenses') {
+    const est = Math.max(300, Math.round(tripEstimate(job).total / 50) * 50);
+    const you = `Keep the rate. But I want my travel covered, and ${money(est)} up front for the tickets.`;
+    if (r < base + 0.15) {
+      job.expenses = { covered: true, cap: Math.round(est * 1.5 / 50) * 50, advance: est };
+      return { result: 'yes', you, them: `Fair enough. ${money(est)} goes out today. Keep your receipts, we cover up to ${money(job.expenses.cap)}.` };
+    }
+    if (r < base + 0.45) {
+      job.expenses = { covered: true, cap: est, advance: 0 };
+      return { result: 'middle', you, them: `No advance. But send me receipts and we'll cover up to ${money(est)} when it's on our ramp.` };
+    }
+    return { result: 'firm', you, them: `Expenses are the agent's problem. That's what the ${pctStr(job.pct)} is for.` };
   }
   const bump = ask === 'pct2' ? 2 : 1, want = job.pct + bump;
   const you = ask === 'pct2' ? `For this one? I need ${pctStr(want)}. Nobody else is going to touch it for less.` : `Can you do ${pctStr(want)}? It's not going to be an easy one.`;
