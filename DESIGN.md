@@ -235,7 +235,7 @@ Planned as three waves so several agents can work at once, each on its own git b
 *Wave 2, after the refactor lands:*
 - **Rural airstrip site** module, using the new site system and the Wave 1 art
 - **Flight school** site ✅ built 2026-12-17 (`src/sites/flightschool.js`): Westfield Flight School west of town at the end of Airport Rd (4th Ave). Three lessons ($90–150) and the checkride ($300) are bought at the front desk and flown in the `plane` ride mode with step-by-step guidance, rings and a glide-path readout; passing the checkride sets `state.licenses.pilot`, so `canFlyPlanes()` turns on
-- **Pre-flight checklist** minigame (walk-around, skipped items have consequences on takeoff)
+- **Pre-flight checklist** minigame ✅ built 2026-12-17 (`src/preflight.js`, test page `preflight-test.html`): walk around the plane on foot, hold E at each item's marker by zone (cockpit, nose, wings, tail), a clock and noise run while you do it. `startPreflight(job, plane3d)` → `depart()` gives `{ done, skipped, effects, detail, findings, time, noise }`; `plane.applyPreflight(effects, detail)` in `flight.js` makes every skipped item bite (yoke locked at rotation, dead airspeed needle, rope swings and holds it, chocks need a loud burst of power, bent prop, tow-bar prop strike, engine surges, fuel siphoning, lying fuel gauges, oil pressure then engine failure, flat tire)
 
 *Wave 3, one agent:*
 - **First single-engine repo, end to end:** call → tracker → travel → airstrip → prep/checklist → takeoff → flight → delivery → P&L. Integration only; don't split it up.

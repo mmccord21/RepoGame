@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+**Hook & Haul**: a browser 3D repo-agent career game (Three.js + Vite, plain ES modules, no TypeScript, no framework). It captures the *feel* of airplane-repo reality TV: cars → boats → planes. All names, lenders, places and branding must stay original (no real show names, people or logos).
+
+`DESIGN.md` is the source of truth for game design and the build roadmap (§11 lists phases A–F and which are done). Read the relevant section before gameplay work, and mark phases ✅ there when you finish them. Recon/detective work and the business side are the core fantasies.
+
+## Commands
+
+```
+npm install
+npm run dev        # vite on :5173 — main game at /
+npm run build      # vite build → dist/
+```
+
+There is no linter and no test framework. Verification is:
+- **Run it in the browser** (`.claude/launch.json` defines preview servers, e.g. `repogame` on 5173). `window.G` is exposed for debugging, and `G.debug` has helpers (e.g. `G.debug.ring()` forces an incoming call).
+- **Standalone test pages** served by the same Vite server: `/flight-test.html` (flight model, `src/flighttest.js`), `/airstrip-test.html` (airstrip props + plane viewer), `/tracker-test.html` (flight tracker panel). These are not part of the game.
+- **Node sanity script** for case data (pure logic, no DOM): `node tools/plane-cases.mjs [count] [seed]` — rolls plane cases and prints `!! FAIL` lines on broken invariants.
+
+Asset pipeline: `node scripts/build-plane.mjs assets/plane/cessna172.glb public/models/plane.glb` rebuilds the plane GLB from the raw download. `assets/` (raw source packs) is git-ignored; the game only serves from `public/`. Add attributions for any new third-party asset to `CREDITS.md`.
+
+## Architecture
+
+**One scene, one world, many sites.** `src/main.js` is the bootstrap, input handling, game loop and glue. It builds the shared world (`world.js`: ground, roads, places, colliders, time of day), lets each site `build()` static geometry, then calls `bakeStatic()` (`bake.js`) which merges static meshes per material to cut draw calls — anything that moves must be added in a site's `init()` or flagged `userData.keepUnbaked`.
+
+**Shared state lives on `G`** (`src/game.js`): the save (`G.state`), player (`G.truck` / `G.walker` / `G.ride`, `G.mode` = `'truck' | 'foot' | <ride mode>`), the noise meter (`G.hook`), live entities the HUD reads, and UI flags. Every system and site imports `G` from there rather than passing objects around. `game.js` also holds the seeded RNG (`mulberry32`) and clock helpers.
+
+**Sites** (`src/sites/`): `town.js` (car repos, cops) and `lake.js` (boat repos, marina patrol, `'boat'` ride mode). `src/sites/index.js` documents the full optional hook contract (`build`, `init`, `load`, `contains`, `populate`, `update`, `updateRide`, `truckPrompts`, `footPrompts`, `waypoint`, `chasing`, `onJobEnd`, `dropCase`, …) and the steps to add a new site. A new site (e.g. the rural airstrip) should be a new module appended to `SITES` and need no changes to other sites. `G.site` is the first site whose `contains(x, z)` is true.
+
+**Shared systems sites plug into:**
+- `player.js` (truck, on foot, cameras), `crowd.js` (witnesses), `render.js` + `quality.js` (renderer, post-processing, graphics presets)
+- `casework.js` — the case file: start/close jobs, inspection, specialists, knocking, deadlines, daily books
+- `callflow.js` (phone/call UI flow) over `calls.js` (call offers, negotiation)
+- `jobs.js` — job/vehicle generation for cars, boats and planes, debtor schedules, knock leads, payouts
+- `prep.js` — hidden condition sheet per asset, kit/toolbox, twists, job P&L
+- `company.js` — business layer (trucks, drivers, client trust)
+- `ui.js` — DOM HUD, phone, dialogs (markup lives in `index.html`, styles in `public/style.css`)
+
+**Pure-logic modules** (`jobs.js`, `calls.js`, `prep.js`, `tracker.js`) have no DOM or three.js so they run under Node (see `tools/plane-cases.mjs`). Keep them that way.
+
+**In-progress plane work (Phase C)** is built as standalone pieces not yet wired into the game: `flight.js` / `flightpilot.js` (arcade flight model), `tracker.js` / `trackerui.js` (flight-history terminal and prediction scoring; its header comment explains how to wire it in), `planemodel.js` and `airstripmodels.js` (art). Wave 3 of the roadmap integrates them.
+
+**Persistence:** career save in `localStorage` key `repogame.save.v1` (`state.js`; `loadState` merges over `newState()`, so new fields need a default there). Graphics settings saved separately by `quality.js`.
+
+## Working conventions
+
+- Work happens on parallel branches/worktrees per the roadmap waves; `main.js` is the hot file — keep site-specific logic in site modules so parallel work doesn't collide there.
+- Determinism: world layout uses fixed seeds (`mulberry32(1337)` etc.); per-case props are re-rolled via `populateSites(seed)`.
