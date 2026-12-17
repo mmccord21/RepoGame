@@ -1,0 +1,276 @@
+# Hook & Haul — Design Plan: "The Show as a Game"
+
+Inspiration: the airplane-repo reality TV genre, which the designer watched as a kid. The game borrows the *structure and feeling* of those episodes. It uses no show names, people, logos or footage. All characters, lenders, airports and branding are original.
+
+---
+
+## 1. What made those episodes work
+
+Every episode ran on the same beat sheet. The adrenaline came from **uncertainty stacked on uncertainty**: *where is it → can I get to it → will it even run → can I get out → will I make it there*.
+
+| Beat | What happened on TV | The feeling |
+|---|---|---|
+| **The call** | A bank calls. "We have a King Air, worth $1.2M to us. 10% if you bring it back. We think it's coming up from Mexico." | Stakes + a number + a vague clue |
+| **The hunt** | Tail number → registry → flight-tracking history → patterns ("it's in Cabo every other weekend, comes back to Texas to refuel") | Detective work, a prediction you have to commit to |
+| **The approach** | Fly or drive in commercially, scope the airport, chat up FBO staff, pose as a buyer or mechanic | Social stealth, blending in |
+| **Getting in** | Gates, hangar doors, locks, a nosy line guy, the owner's buddy who works there | Stealth |
+| **Make it fly** | Flat tires, dead battery, no keys, low fuel, missing logbooks, expired inspection, gust locks still on | "Will this thing even work?" |
+| **The getaway** | Tow it out, start it, taxi, radio the tower (or don't), take off before the owner's truck pulls up | Peak adrenaline |
+| **The flight** | Weather, low fuel, a warning light, landing at the bank's chosen field | Tension → relief |
+| **The surprise** | Drugs on board, a pet, the owner's stuff, a mechanic's lien, paperwork missing | Twist, moral choice, a business decision |
+| **The payday** | Bank pays the percentage, minus everything it cost you | Reward, and the career ticks up |
+
+**Design rule:** every job in the game, from a hatchback to a jet, follows this same pipeline. Bigger assets add more stages and more ways for each stage to go wrong.
+
+```
+CONTRACT → TRACE → LOCATE → APPROACH → INFILTRATE → PREP → EXTRACT → DELIVER → SETTLE
+```
+
+What's in the game today, mapped to this pipeline:
+- CONTRACT: job board (Jobs tab). *No "call" yet, no negotiation.*
+- TRACE / LOCATE: knock-and-ask leads, debtor schedules, LPR, skip-trace upgrade. **Solid, and the base to build on.**
+- INFILTRATE / EXTRACT: noise meter, witnesses, owner on foot, cops, boat hot-wire, lake patrol.
+- PREP: *Missing.* Every car just works. This is the biggest gap compared with the show.
+- DELIVER / SETTLE: payout × trust, daily books. *No job-level costs (travel, liens, fuel for the asset).*
+
+---
+
+## 2. The "Hitman, but the target is a plane" layer
+
+Hitman's formula fits this genre almost exactly:
+
+| Hitman | Hook & Haul |
+|---|---|
+| A target person with a routine | A target **asset** with a routine (flight patterns, marina schedule, debtor's commute) |
+| Hand-built sandbox levels | Hand-built **sites**: town, lake marina, rural airstrip, regional airport, coastal yacht club, executive jet center |
+| Disguises | **Pretexts**: buyer, aircraft mechanic, fuel truck driver, dock hand, delivery driver, insurance appraiser |
+| "Opportunities" (scripted story chains) | **Openings**: owner's annual inspection is Tuesday, so the hangar is open; the mechanic owes money; the line guy takes cash for info |
+| Suspicion / trespassing | **Heat** per site: who has noticed you, which doors you've been seen near |
+| Exits | **Extraction routes**: fly out, tow it, truck it, sail it, ferry pilot |
+| Replay for mastery | Sites are reused with **procedurally varied cases**: a new asset, debtor, hangar and twist each time |
+
+**Key structural decision:** build a small number of rich sites by hand, then randomize the case inside them. That's how a solo developer gets Hitman-like depth without hand-making hundreds of levels. The town and lake already work this way.
+
+---
+
+## 3. The Call (cheap to build, sets the tone)
+
+Replace "pick from the job board" (for direct lender contracts) with an **incoming call**:
+
+1. The phone rings. It's a ringtone and a caller ID ("Gulf Coast Aviation Credit"). You can let it ring out; the bank remembers.
+2. **Your office computer** opens on the case: asset photo, value, debtor, one or two vague clues ("we think it's been flying out of Mexico"), and the deadline.
+3. **The offer:** "It's worth $840,000 to us. We'll pay 8%."
+4. **Negotiate:** a one-shot counter. Ask for 10% and your trust with this lender decides whether they agree, meet you in the middle, or give the file to a rival. Ask for expenses up front instead of a higher percentage, which is safer if the plane might be in Mexico.
+5. Accept, and the case file opens.
+
+Fee bands (realistic shape):
+- Cars: flat fee ($300–$1,200)
+- Boats: 5–12% of recovery value
+- Planes: 4–10% (lower % for jets, but on millions)
+- Rush, cross-border or "owner is dangerous" files pay a premium
+
+---
+
+## 4. Recon and detective work (the core fantasy)
+
+The user cares most about this part. Each tier of asset unlocks **new investigation tools**, so recon gets deeper instead of just longer.
+
+### Tools by tier
+| Tool | Unlocks | What it does |
+|---|---|---|
+| Knock & ask *(have)* | Start | Neighbors, coworkers, bartenders give leads and schedule hints |
+| Skip-trace DB *(have)* | Early | Current address |
+| LPR cameras *(have)* | Early | Passive plate hits while driving |
+| **Social media sleuthing** | Cars/boats | Debtor posts "lake day!" with a photo; you work out which marina from the background |
+| **Registry lookup** | Boats/planes | Hull ID or tail number → registered owner, LLC shells, base address |
+| **Flight tracker terminal** | Planes | Past 30 days of flights for a tail number: map plus table of departure, arrival and time |
+| **FBO fuel records / phone pretext** | Planes | Call an FBO as "the owner's assistant" to see if they're expecting it. Success depends on your pretext skill and how suspicious the FBO already is |
+| **Hangar lease records** | Planes | Which hangar row at a field |
+| **Marine traffic (AIS)** | Yachts | Like the flight tracker, but for boats over a certain size |
+
+### The pattern-deduction puzzle (the "where could it even be?" rush)
+The flight tracker doesn't tell you where the plane is. It shows **history**, and you have to read it:
+- "Leaves Houston every other Thursday, lands in Cabo, back Sunday night."
+- Some legs are missing, so the owner blocked tracking. Those gaps are clues too.
+- Fuel stops reveal a cheap-fuel field it always uses on the way back.
+
+You then **commit a prediction**: pin a field, a day and a time window. You travel there, which costs money and time. If you're wrong, you've lost a day and the deadline is closer. The game never shows a "correct answer" marker. Confidence comes from your own reasoning.
+
+Hidden truth for a plane job (the same idea as today's `job.schedule`):
+```js
+plane.routine = [
+  { days: 'Thu/2w', from: 'KHOU-ish', to: 'MX resort', ... },
+  { days: 'Sun',    from: 'MX resort', to: 'fuel stop', ... },
+  { days: 'Sun',    from: 'fuel stop', to: 'home base', hangar: 'C-14' },
+]
+plane.tracking = 'partial'   // some legs blocked
+```
+
+### Owner awareness (expands today's `job.spooked`)
+A case-wide meter. Calling the FBO clumsily, knocking on the debtor's door, or a failed attempt raises it. At high awareness the owner **hides the asset**: moves it to a friend's hangar, flies it out of the country, or removes the battery. That's the show's "they knew we were coming" moment.
+
+### Jurisdiction (the "coming in from Mexico" beat)
+Some assets sit out of reach in another country. You **can't** take them there. You track the asset and wait for it to come back across, then catch it at its first US fuel stop. That's a timing puzzle, not a heist.
+
+---
+
+## 5. PREP: "Will it even fly?" (the biggest missing piece)
+
+Every asset gets a hidden **condition sheet**, rolled when the case is created. You only find out on site, by inspecting it.
+
+| Item | Cars | Boats | Planes |
+|---|---|---|---|
+| Keys | In the house, hidden in the wheel well, or no keys (tow it) | Lockbox, dockmaster, or hot-wire *(have)* | In the plane, in the hangar office, with the FBO, or missing (call a locksmith or mechanic) |
+| Battery | — | Dead → jump pack | Dead → ground power or a jump pack |
+| Fuel | — | Low → you won't make the ramp | Low → you can't reach the bank's field; plan a fuel stop (exposure) |
+| Tires | Flat → dolly | Trailer flat | Flat → can't taxi |
+| Locks | Steering club, boot | Prop lock, chain to the dock | Gust lock, tie-downs, prop chain, pitot covers (forget these and the takeoff goes badly) |
+| Paperwork | — | Registration | Logbooks, airworthiness. Missing means it's not legal to fly: get a ferry permit (a day of waiting) or truck it (expensive) |
+| Inspection | — | — | Expired → same as missing paperwork |
+
+**The decision:** fix it here (time + noise + risk), bring in specialists (cost), or change the extraction plan (truck it, ferry permit, come back tomorrow).
+
+**Kit loadout before each trip:** jump pack, fuel cans, tire inflator, master key set, bolt cutters, tow bar, and a mechanic on speed dial. Limited space makes the bag a planning decision.
+
+**Pre-flight checklist minigame:** walk around the plane and interact with each point. Skipped items have consequences later: a pitot cover left on means no airspeed reading on takeoff, and a forgotten tie-down means the plane won't move. It's tense, physical, and authentic.
+
+---
+
+## 6. Surprises (the twist table)
+
+Rolled per case and weighted by tier. Each surprise asks you for a **decision**.
+
+| Twist | The choice |
+|---|---|
+| **Contraband on board** | Call it in: a delay and police on site, but a rep bonus and the lender's gratitude. Or leave it: you get paid faster, but someone may come looking for it, which can trigger a pursuit episode later |
+| **Personal property** | Legally you must inventory it and return it. Skipping it is faster, but it means a complaint and lost trust |
+| **A pet on board** | Deliver it to the owner's emergency contact on the way out. Bonus rep, extra time |
+| **Mechanic's lien** | The plane is in a repair shop that's owed $18k. Pay the lien (eats your profit) or negotiate (social check). Business math in the moment |
+| **Rival agent** | Another firm has the same file. Now it's a race. Being seen on site may tip them off |
+| **Owner shows up** | During prep or taxi. On foot? Talk it down, leave, or go. In a vehicle on the ramp? Your taxi path is blocked |
+| **Tail-number swap** | The plane in hangar C-14 has different numbers. Is it repainted? Check the data plate |
+| **Weather** | A storm front means wait (deadline) or go (risky flight) |
+
+---
+
+## 7. Career ladder
+
+Every career in this business starts small, and the game should too: the first plane should feel like a milestone you earned over hours of play.
+
+| Chapter | Rank | Assets | Sites | New mechanics | Gate |
+|---|---|---|---|---|---|
+| 1 | Rookie | Cars for Rick (60/40 split) | Town | Knock & ask, hooking, noise *(have)* | — |
+| 2 | Independent | Cars, trucks, motorcycles | Town | Own truck, lenders, LPR *(have)*; **the call**, **prep sheet** | Own truck |
+| 3 | Marine | Bass boats → cabin cruisers | Lake *(have)* + trailered boats at houses | Marina, slips, hot-wire *(have)*; trailer towing | Rep 15 *(have)* |
+| 4 | Pilot | Single-engine props ($60k–$250k) | **Rural airstrip** | **Flight school** (tutorial = license), flight tracker, pre-flight check | Pilot certificate |
+| 5 | Aviation pro | Twins, turboprops ($300k–$3M) | **Regional airport + FBO + tower** | Pretexts, radio/tower, hangar rows, fuel planning | Multi-engine rating |
+| 6 | Big leagues | Jets ($2M–$25M), yachts | **Executive jet center**, **coastal yacht club** | Cross-border timing, crews, rivals, liens | Type rating, captain's license |
+
+Licenses are **purchases and trials**: pay for lessons, then pass a flight test that doubles as the tutorial for the new vehicle. They gate the ladder through skill and money, not just XP.
+
+---
+
+## 8. The business side (the other core fantasy)
+
+Already have: trucks, drivers with skill and wages, dispatch, client trust, daily books.
+
+Add:
+- **Job P&L.** Every case keeps a running cost sheet: airline ticket there, rental car, hotel, fuel bought for the asset, lien payoff, mechanic call-out, ferry permit, storage. Settlement shows *Fee – Costs = Profit*. A jet job can lose money if you guess wrong twice. That's the show's hidden tension.
+- **Negotiation memory.** Lenders remember if you over-asked and failed.
+- **Specialist crew.** Beyond tow drivers, hire a **mechanic**, a **skip tracer** (speeds up registry and social work), a **ferry pilot** (lets you take two plane jobs at once), and a **second pilot** (needed for jets).
+- **Bases.** Rick's lot → your garage → **an office with the computer** (where the call scene happens) → your own **hangar** (cheaper staging, store assets, fewer airline tickets).
+- **Rival firms.** They bid on the same files. Your reputation and speed win contracts.
+- **Assigning cases.** Late game, you choose which jobs to run yourself (the fun ones) and which to dispatch. The game becomes running the agency *and* doing the heists.
+
+---
+
+## 9. Presentation: make each big job feel like an episode
+
+These are cheap touches with a big effect on the feel:
+- **Cold open:** the phone rings at your desk. Title card: *"Case #0417 — Beechcraft, $1.2M"*.
+- **Talking-head cutaways:** after key moments, a quick in-engine "interview" caption with your agent's reaction ("I knew right then, this thing wasn't going anywhere on those tires.").
+- **Tension music** that ramps through Prep → Taxi → Takeoff.
+- **End card:** the recovery, the fee, the costs, the profit, and "the owner has 10 days to reclaim personal property."
+
+---
+
+## 10. Flying (scope it carefully)
+
+Not a full simulator. Use an **arcade-sim hybrid**:
+- Taxi on the ground with a nosewheel and brakes, plus throttle, pitch and roll. Light assists by default.
+- Takeoff speed, stall warning, and a fuel burn rate.
+- **Cross-country flight:** time-compressed. You fly the departure and the arrival. The cruise in between is a short map sequence with events (weather, a warning light, ATC asking who you are).
+- **Landing assist:** a glideslope guide. You need to stop on the runway.
+- **Radio:** at untowered strips, announce or don't (people notice). At towered fields, request taxi clearance with a believable callsign, or leave without one (heat, and the owner gets a call).
+
+---
+
+## 11. Build roadmap (in this codebase)
+
+Each phase is playable on its own and makes the existing game better.
+
+**Phase A — The Call + case board** *(cars, now)* — ✅ built 2026-12-17 (`src/calls.js`, Board tab)
+- Incoming-call UI, office computer screen, offer, counter-offer, and percentages based on value
+- Case board that replaces flat notes: leads, people, places, time-stamped sightings
+
+**Phase B — Prep + surprises** *(cars and boats)*
+- Condition sheet per asset (keys, locks, battery, paperwork)
+- Kit loadout
+- Personal-property inventory and contraband twists
+- Job P&L with costs
+
+**Phase C — First plane** *(the milestone)*
+- Refactor `main.js` (1,560 lines) into a **site system**, so the town, lake and airstrip are separate modules sharing the player, people and heat systems
+- Flight school site and arcade flight model
+- **Rural airstrip** site: a few hangars, a fuel pump, an FBO shack, a windsock
+- Flight tracker terminal and pattern deduction
+- Pre-flight checklist minigame
+- First single-engine repo, end to end
+
+**Phase D — Regional airport**
+- Pretexts and disguises, tower radio, hangar rows, FBO staff with routines
+- Twins and turboprops, fuel planning, mechanic's liens
+
+**Phase E — The agency**
+- Specialist crew, rivals, bases and hangar, negotiation memory
+
+**Phase F — Big leagues**
+- Jet center, yacht club, cross-border timing, multi-crew jets
+
+---
+
+## 12. Graphics engine: Three.js vs Unreal 5 vs Godot (and where Blender fits)
+
+### Blender is not an engine
+Blender is where models, scenes and baked lighting are made. It is **useful right now**, with the current game. Every site (hangars, airstrip, marina) can be built in Blender and exported as glTF, which the game already loads.
+
+### The honest comparison
+
+| | **Three.js (current)** | **Godot 4** | **Unreal Engine 5** |
+|---|---|---|---|
+| Visual ceiling | Good, especially with baked lighting + WebGPU | Very good | Best available (Lumen, Nanite, MetaHumans) |
+| Performance on modest PCs | Excellent if built well | Excellent | Heavy by default. Fine once Lumen and Nanite are scaled down or baked |
+| Runs in a browser | Yes, a link anyone can open | Yes (with limits) | No. Download only |
+| Porting cost from today | Zero | Rewrite (~4.7k lines; the systems port cleanly) | Rewrite, in C++/Blueprints |
+| How it's built | All text and code | Mostly text (scenes are text files) | Editor-heavy: lots of drag-and-drop in a 50 GB editor |
+| How much Claude can help | Fully | Mostly | Less: code yes, but a lot of UE5 work is visual editor work you'd do yourself |
+| Cost | Free | Free | Free until $1M revenue, then 5% royalty |
+
+### Is there a balance? Yes, and it's mostly art direction, not engine choice
+
+This game happens **at night, in parking lots, hangars and marinas**. That's a gift:
+- Darkness hides low detail. A few strong light sources (sodium lamps, hangar fluorescents, headlights, a flashlight) do the work.
+- **Baked lighting** (computed once in Blender, stored as textures) gives soft, realistic shadows and bounce light at almost no runtime cost. It's how many great-looking games run fast, and it's the biggest visual upgrade available to this game.
+- Indoor sites like hangars are small, enclosed spaces, which are cheap to make look excellent.
+
+### Concrete Three.js upgrades, best value first
+1. **Bake lighting and ambient occlusion in Blender** for each site's static geometry (buildings, hangars, ground)
+2. **WebGPU renderer + modern post-processing**: ambient occlusion (GTAO), screen-space reflections on wet tarmac, bloom on lights, a color grade (LUT) per site
+3. **Better hero assets**: a few high-quality planes, boats and hangar interiors (Blender or licensed). Players stare at the target asset, so spend the polygon budget there
+4. **Compressed textures (KTX2/Basis)** and instancing to keep memory and draw calls low (LODs and quality presets already exist)
+5. Fake volumetrics: light shafts in hangars, fog over the lake at dawn
+
+### Recommendation
+- **Now:** stay on Three.js and start using Blender for site building and light baking. The risky part of this game is the *design* (is the plane hunt fun?), not the graphics. Prove it in the engine you have, where every change is instant.
+- **At the end of Phase C** (first full plane repo is playable and fun): decide on the engine. If the goal becomes a Steam release with higher fidelity, **Godot 4** is the practical port. It's lighter, text-based, free, and keeps us productive together. Choose **UE5** only if you want to personally work in its editor and the top visual tier is worth a heavier game and a slower workflow.
+- The game's logic (cases, schedules, leads, P&L, crew) is plain data and rules. It ports to any engine. The hard-won part is the design, and that carries over.
