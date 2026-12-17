@@ -131,7 +131,7 @@ export function updateCamera(dt, snap = false) {
       }
     }
   }
-  const baseY = G.mode === 'foot' ? G.walker.y : 0;
+  const baseY = G.mode === 'foot' ? G.walker.y : (G.ride?.camY || 0);   // camY: a ride off the ground (the plane)
   const want = new THREE.Vector3(F.x - fx * dist, baseY + height, F.z - fz * dist);
   if (snap) camPos.copy(want); else camPos.lerp(want, Math.min(1, dt * 6));
   const ahead = G.mode === 'foot' ? 2 : 6;

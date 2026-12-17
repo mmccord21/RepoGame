@@ -76,6 +76,17 @@
         "--strictPort"
       ],
       "port": 5185
+    },
+    {
+      "name": "flight-school",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--port",
+        "5187",
+        "--strictPort"
+      ],
+      "port": 5187
     }
   ]
 }

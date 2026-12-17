@@ -44,5 +44,6 @@
 // ============================================================================================
 import { town } from './town.js';
 import { lake } from './lake.js';
+import { flightschool } from './flightschool.js';
 
-export const SITES = [lake, town];
+export const SITES = [lake, town, flightschool];

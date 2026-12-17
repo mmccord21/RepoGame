@@ -234,7 +234,7 @@ Planned as three waves so several agents can work at once, each on its own git b
 
 *Wave 2, after the refactor lands:*
 - **Rural airstrip site** module, using the new site system and the Wave 1 art
-- **Flight school** site: lessons are purchases, the flight test is the tutorial and grants the pilot certificate
+- **Flight school** site ✅ built 2026-12-17 (`src/sites/flightschool.js`): Westfield Flight School west of town at the end of Airport Rd (4th Ave). Three lessons ($90–150) and the checkride ($300) are bought at the front desk and flown in the `plane` ride mode with step-by-step guidance, rings and a glide-path readout; passing the checkride sets `state.licenses.pilot`, so `canFlyPlanes()` turns on
 - **Pre-flight checklist** minigame (walk-around, skipped items have consequences on takeoff)
 
 *Wave 3, one agent:*
