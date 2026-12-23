@@ -17,6 +17,7 @@ import * as THREE from 'three';
 import { makeRunway, makeTaxiway, makeApron, makeTHangarRow, makeHangar, makeFBO, makeFuelPump,
   makeWindsock, makeTieDown, makeBeacon, setAirfieldLights } from '../airstripmodels.js';
 import { loadPlane } from '../planemodel.js';
+import { addShadowSource } from '../nightlights.js';
 import { PLANE_COLORS, PLANE_TYPES, makeTailNumber, sighting, learn } from '../jobs.js';
 import { saveState } from '../state.js';
 import * as UI from '../ui.js';
@@ -288,6 +289,19 @@ function build() {
   world.places.push(...Object.values(places));
 
   field = { runway, taxi, tRow, shop, fbo, windsock, beacon, places, statics };
+  addShadowSource(planeShadows);
+}
+
+// Soft shadow under each parked plane: one along the fuselage, one under the wings.
+function planeShadows(add) {
+  if (!planes?.visible) return;
+  for (const s of spots) {
+    const p = s.plane?.mesh;
+    if (!p || p.root.parent !== planes) continue;
+    const { x, z } = p.root.position, rot = p.root.rotation.y;
+    add(x, z, rot, 2.2, p.dims.z * 1.05, { strength: 0.5, core: 0.3 });
+    add(x, z, rot, p.dims.x * 1.02, 2.6, { strength: 0.4, core: 0.55 });
+  }
 }
 
 // Does this hill overlap the airfield (runway included)?

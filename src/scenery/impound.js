@@ -21,6 +21,7 @@ export function buildImpound(b, atlas, yard, rnd, collide) {
   b.wall('paint', -3.6, -2.0, 0, 2.55, 0.02, TRIM);
   b.wall('paint', -3.45, -2.15, 0.05, 2.4, 0.045, 0x5a3a24);
   b.wall('glass', -3.25, -2.35, 1.2, 2.1, 0.065, GLASS, { glow: [0.6, 0.45, 0.2, 0] });
+  for (const x of [-2.8, 2.2]) b.light(x, 1.9, 0.8, { nz: 1, r: 6, i: 0.8, color: 0xffbd6e });   // door and counter window
   label(b, atlas, atlas.tag('OFFICE', { bg: '#1a1408', fg: '#f2b134' }, 192, 64), 0, 3.6, 0.06, 0, 2.6, 0.87, 0.9);
   b.box('metal', 4.2, 1.9, 0.25, 0.9, 0.7, 0.5, 0xc4c8cc, { bottom: true });
   b.frame(o.x, o.z + o.d / 2, 0);
@@ -48,6 +49,7 @@ export function buildImpound(b, atlas, yard, rnd, collide) {
     b.box('paint', x, 7.3, z, 0.9, 0.35, 0.5, DARK, { bottom: true });
     b.quad('glass', [x - 0.35, 7.11, z - 0.2], [x + 0.35, 7.11, z - 0.2], [x + 0.35, 7.11, z + 0.2], [x - 0.35, 7.11, z + 0.2], 0xb8bcc2, { glow: [2.6, 2.2, 1.5, 0] });
     b.quad('pool', [x - 11, 0.09, z + 11], [x + 11, 0.09, z + 11], [x + 11, 0.09, z - 11], [x - 11, 0.09, z - 11], 0xffffff, { uvs: [[0, 0], [1, 0], [1, 1], [0, 1]] });
+    b.light(x, 7.0, z, { r: 23, i: 1.35, color: 0xfff0d4 });
     collide([x - 0.22, x + 0.22, z - 0.22, z + 0.22]);
   }
 

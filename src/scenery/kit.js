@@ -8,6 +8,7 @@
 // Textures are painted on canvases here, so scenery needs no downloaded assets.
 import * as THREE from 'three';
 import { mulberry32 } from '../game.js';
+import { addLight, addFlood } from '../nightlights.js';
 
 // ---------------- Surfaces ----------------
 // Painters draw in a 256 x 256 space (scaled up to the real layer size).
@@ -229,6 +230,19 @@ export class Builder {
   }
   detail(fn) { return this.as('detail', fn); }   // small things: only drawn near the camera
   ground(fn) { return this.as('ground', fn); }   // flat things on the ground: cast no shadow
+
+  // Night lamps, placed and faced in the current frame (see nightlights.js).
+  point(x, y, z) { return new THREE.Vector3(x, y, z).applyMatrix4(this.m); }
+  light(x, y, z, { nx = 0, nz = 0, ...lamp } = {}) {
+    const p = this.point(x, y, z), n = new THREE.Vector3(nx, 0, nz).transformDirection(this.m);
+    addLight({ ...lamp, x: p.x, y: p.y, z: p.z, nx: n.x, nz: n.z });
+    return this;
+  }
+  flood(x, y, z, nx = 0, nz = 1) {      // a motion-sensor floodlight
+    const p = this.point(x, y, z), n = new THREE.Vector3(nx, 0, nz).transformDirection(this.m);
+    addFlood({ x: p.x, y: p.y, z: p.z, nx: n.x, nz: n.z });
+    return this;
+  }
 
   // Everything written after this is rotated by `rot` about y and moved to (x, y, z).
   frame(x = 0, z = 0, rot = 0, y = 0) { this.m.makeRotationY(rot).setPosition(x, y, z); return this; }

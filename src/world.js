@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { layoutTown, RW } from './towns.js';
 import { mulberry32 } from './game.js';
+import { addLight, moonDirection, usingLightMap } from './nightlights.js';
 
 // A smooth, irregular ridge: rx long, rz deep, h high. `rim` is its outline on the ground.
 function ridge(rx, rz, h, phase) {
@@ -286,10 +287,18 @@ export function buildWorld(scene, townId) {
     new THREE.SphereGeometry(0.08, 8, 6).translate(0, TOP - 0.55, 0),
   ];
   const headGeo = new THREE.SphereGeometry(0.5, 12, 8).scale(0.62, 0.22, 1).translate(0, TOP + 0.02, ARM + 0.25);
-  const poleGeo = mergeGeometries(poleParts.map((g) => g.index ? g.toNonIndexed() : g).map((g) => { for (const n of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(n)) g.deleteAttribute(n); return g; }), false);
-  const metal = new THREE.MeshStandardMaterial({ color: 0x9aa0a6, metalness: 0.75, roughness: 0.45 });
+  // pole and head shell are one mesh (and one draw), told apart by vertex colour
+  const painted = (geo, hex) => {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    for (const n of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(n)) g.deleteAttribute(n);
+    const c = new THREE.Color(hex), col = new Float32Array(g.attributes.position.count * 3);
+    for (let i = 0; i < col.length; i += 3) c.toArray(col, i);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+  };
+  const poleGeo = mergeGeometries([...poleParts.map((g) => painted(g, 0x9aa0a6)), painted(headGeo, 0x6d7378)], false);
+  const metal = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.72, roughness: 0.46 });
   const poleMesh = new THREE.InstancedMesh(poleGeo, metal, lamps.length);
-  const headShell = new THREE.InstancedMesh(headGeo, new THREE.MeshStandardMaterial({ color: 0x6d7378, metalness: 0.6, roughness: 0.5 }), lamps.length);
   const headMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, emissive: 0xffd9a0, emissiveIntensity: 0, roughness: 0.3 });
   const headMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.04, 0.6).translate(0, TOP - 0.1, ARM + 0.25), headMat, lamps.length);
   const glowCanvas = document.createElement('canvas'); glowCanvas.width = glowCanvas.height = 128;
@@ -302,12 +311,18 @@ export function buildWorld(scene, townId) {
   const yAxis = new THREE.Vector3(0, 1, 0);
   lamps.forEach(({ x, z, dir }, k) => {
     mtx.compose(pos.set(x, 0, z), q.setFromAxisAngle(yAxis, dir), sc.set(1, 1, 1));
-    poleMesh.setMatrixAt(k, mtx); headShell.setMatrixAt(k, mtx); headMesh.setMatrixAt(k, mtx);
+    poleMesh.setMatrixAt(k, mtx); headMesh.setMatrixAt(k, mtx);
     const gx = x + Math.sin(dir) * (ARM + 0.25), gz = z + Math.cos(dir) * (ARM + 0.25);
+    addLight({ x: gx, y: TOP - 0.3, z: gz, r: 18, i: 2.1, color: 0xffbd70 });
     mtx.compose(pos.set(gx, 0.07, gz), q.setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0)), sc.set(1, 1, 1)); glowMesh.setMatrixAt(k, mtx);
   });
-  poleMesh.castShadow = true; headShell.castShadow = true;
-  scene.add(poleMesh, headShell, headMesh, glowMesh);
+  poleMesh.castShadow = true;
+  scene.add(poleMesh, headMesh, glowMesh);
+  // the lanterns beside shop and motel doors
+  for (const l of wallLamps) {
+    const nx = Math.sin(l.rot), nz = Math.cos(l.rot);
+    addLight({ x: l.x + nx * 0.35, y: l.y, z: l.z + nz * 0.35, r: 6, i: 0.95, color: 0xffbd6e, nx, nz });
+  }
 
   // ---------- Lighting ----------
   const sun = new THREE.DirectionalLight(0xffffff, 2);
@@ -324,16 +339,20 @@ export function buildWorld(scene, townId) {
   let follow = { x: 0, z: 0 };
 
   // keyframes: [hour, sky, sunColor, sunIntensity, hemiIntensity, night(0..1)]
+  // (the dip in the light at 19.2 hides the change from the sun's direction to the moon's)
   const KEYS = [
-    [0, 0x0b1222, 0x8fa8ff, 0.35, 0.55, 1],
-    [5, 0x101a30, 0x8fa8ff, 0.3, 0.55, 1],
-    [6.3, 0xe39a6e, 0xffb070, 0.9, 0.75, 0.4],
+    [0, 0x151d36, 0x93abf0, 0.55, 0.42, 1],
+    [5, 0x18223f, 0x93abf0, 0.45, 0.42, 1],
+    [6.3, 0xd99578, 0xffb070, 0.9, 0.75, 0.4],
     [8, 0xc2d4e2, 0xfff4e0, 2.2, 1.1, 0],
     [16.5, 0xc2d4e2, 0xfff4e0, 2.2, 1.1, 0],
-    [18.6, 0xec8a52, 0xff9a50, 1.0, 0.8, 0.35],
-    [20, 0x141c34, 0x8fa8ff, 0.35, 0.55, 1],
-    [24, 0x0b1222, 0x8fa8ff, 0.35, 0.55, 1],
+    [18.6, 0xb0705c, 0xff9450, 1.2, 0.7, 0.35],
+    [19.2, 0x4d4266, 0xff8a58, 0.12, 0.55, 0.7],
+    [19.7, 0x252e52, 0x93abf0, 0.35, 0.5, 0.92],
+    [20.5, 0x151d36, 0x93abf0, 0.55, 0.42, 1],
+    [24, 0x151d36, 0x93abf0, 0.55, 0.42, 1],
   ];
+  const moon = new THREE.Vector3();
   const ca = new THREE.Color(), cb = new THREE.Color();
   const skyColor = new THREE.Color();
   let nightAmt = 0;
@@ -354,14 +373,19 @@ export function buildWorld(scene, townId) {
     hemi.color.setHex(0xbfd8ff).lerp(ca.setHex(0x5a6a9a), night);
     hemi.groundColor.setHex(0x3a4a2a).lerp(ca.setHex(0x1a2030), night);
     // sun (or moon) direction
-    const dayT = (h - 6) / 12;
-    const isDay = h >= 5.5 && h <= 18.8;
-    const ang = isDay ? dayT * Math.PI : ((h + 6) % 24) / 12 * Math.PI;
-    const elev = Math.max(0.25, Math.sin(Math.max(0.05, Math.min(Math.PI - 0.05, ang))));
-    sun.position.set(follow.x + Math.cos(ang) * 120, elev * 160, follow.z + 60);
+    if (h >= 5.5 && h <= 19.2) {
+      const ang = ((h - 6) / 12) * Math.PI;
+      const elev = Math.max(0.25, Math.sin(Math.max(0.05, Math.min(Math.PI - 0.05, ang))));
+      sun.position.set(follow.x + Math.cos(ang) * 120, elev * 160, follow.z + 60);
+    } else {
+      moonDirection(h, moon, 0.45);
+      sun.position.set(follow.x + moon.x * 190, moon.y * 190, follow.z + moon.z * 190);
+    }
     sun.target.position.set(follow.x, 0, follow.z);
-    headMat.emissiveIntensity = night * 2;
+    headMat.emissiveIntensity = night * 2.2;
+    // painted pools under the lamps, only where the lamps don't light the ground themselves
     glowMat.opacity = night * 0.35;
+    glowMesh.visible = night > 0.01 && !usingLightMap();
     scene.fog.near = 140 - night * 40; scene.fog.far = 520 - night * 180;
   }
 

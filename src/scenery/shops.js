@@ -63,10 +63,21 @@ function shell(b, L, H, front, side = front, cap = 0x2b2b2b) {
 const onSide = (b, L, side, fn) => (side === 'left' ? b.within(-L / 2, -DEPTH / 2, -Math.PI / 2, fn)
   : side === 'right' ? b.within(L / 2, -DEPTH / 2, Math.PI / 2, fn) : b.within(0, -DEPTH, Math.PI, fn));
 
+// What a lit window or door throws onto the walk in front of it: a few small lamps along its width.
+function spill(b, x, z, w, glow) {
+  const lum = Math.max(glow[0], glow[2]);
+  if (lum < 0.2) return;
+  const n = Math.max(1, Math.round(w / 4));
+  for (let i = 0; i < n; i++) {
+    b.light(x - w / 2 + ((i + 0.5) * w) / n, 1.7, z + 0.7, { nz: 1, r: 5.5, i: Math.min(0.95, lum * 1.05), color: glow[2] > glow[0] ? 0x7f9cff : 0xffc27e });
+  }
+}
+
 // A framed window centred at (x, y); mullions split it into that many + 1 panes.
 function pane(b, x, y, w, h, { z = 0, glow = OFF, frame = TRIM, mullions = 0 } = {}) {
   b.wall('paint', x - w / 2 - 0.12, x + w / 2 + 0.12, y - h / 2 - 0.12, y + h / 2 + 0.12, z + 0.02, frame);
   b.wall('glass', x - w / 2, x + w / 2, y - h / 2, y + h / 2, z + 0.04, GLASS, { glow });
+  if (y < 3.5) spill(b, x, z, w, glow);
   b.detail(() => {
     for (let i = 1; i <= mullions; i++) {
       const u = x - w / 2 + (i * w) / (mullions + 1);
@@ -80,6 +91,7 @@ function door(b, x, { w = 1.6, h = 2.45, color = 0x3a3e44, glow = OFF, frame = T
   b.wall('paint', x - w / 2 - 0.12, x + w / 2 + 0.12, 0, h + 0.14, 0.025, frame);
   b.wall('paint', x - w / 2, x + w / 2, 0.04, h, 0.045, color);
   b.wall('glass', x - w / 2 + 0.14, x + w / 2 - 0.14, 0.85, h - 0.18, 0.065, GLASS, { glow });
+  spill(b, x, 0, w, glow);
   if (double) b.wall('paint', x - 0.04, x + 0.04, 0.04, h, 0.075, color);
   b.detail(() => { for (const s of double ? [-0.14, 0.14] : [w / 2 - 0.22]) b.box('paint', x + s, 1.1, 0.1, 0.06, 0.34, 0.06, METAL); });
 }
@@ -165,6 +177,7 @@ function bikeRack(b, x, z) {
 function vending(b, collide, x, z, color) {
   b.box('paint', x, 1.0, z, 1.0, 2.0, 0.75, color);
   b.wall('glass', x - 0.36, x + 0.14, 0.75, 1.8, z + 0.385, 0x9fc4d8, { glow: [0.5, 0.7, 0.9, 0] });
+  b.light(x, 1.4, z + 0.9, { nz: 1, r: 3.5, i: 0.6, color: 0x9fc8ff });
   b.wall('paint', x + 0.22, x + 0.4, 0.8, 1.5, z + 0.385, DARK);
   collide([x - 0.52, x + 0.52, z - 0.4, z + 0.4]);
 }
@@ -188,6 +201,7 @@ function bar(c) {
     const [col, glow] = tubes[(i + (anchor ? 2 : 0)) % 4];
     neon(b, x - 0.8, x + 0.8, 2.22, 2.3, col, glow, i === 1 ? 0.8 : 0);
     neon(b, x - 0.55, x + 0.55, 1.95, 2.02, col, glow, i === 1 ? 0.8 : 0);
+    b.light(x, 2.2, 0.55, { nz: 1, r: 5, i: 0.75, color: col });
   });
   b.quad('shingle', [-2.1, 2.85, 1.0], [2.1, 2.85, 1.0], [2.1, 3.2, 0.02], [-2.1, 3.2, 0.02], 0x6a6d73);
   b.quad('paint', [2.1, 2.83, 1.0], [-2.1, 2.83, 1.0], [-2.1, 3.18, 0.02], [2.1, 3.18, 0.02], 0x2a1a10);
@@ -208,6 +222,7 @@ function bar(c) {
       }
     }
   });
+  for (const z of [1.5, -5.75, -13]) b.light((p0 + p1) / 2, 2.8, z, { r: 7.5, i: 0.8, color: 0xffd08a });
   dumpster(b, collide, -L / 2 - 3, -11);
   for (const [dx, z] of [[1.5, -4], [2.4, -4.3], [1.9, -5.2]]) b.cyl('metal', -L / 2 - dx, 0, z, 0.34, 0.34, 0.75, METAL, 8);
   collide([-L / 2 - 2.8, -L / 2 - 1.1, -5.6, -3.6]);
@@ -319,6 +334,7 @@ function motel(c) {
       pane(b, x + 0.8, y + h - 0.75, 1.8, 1.15, { glow: r < 0.4 ? [1.0, 0.6, 0.25, 0] : r < 0.5 ? [0.25, 0.45, 1.0, 0.7] : OFF, mullions: 1 });
       // walkway lamp by each door
       b.wall('glass', x - 0.33, x - 0.21, y + h - 0.2, y + h, 0.06, 0x8a8f96, { glow: [1.6, 1.1, 0.5, 0] });
+      if (f === 0) b.light(x - 0.27, y + h - 0.1, 0.45, { nz: 1, r: 4.5, i: 0.7, color: 0xffbf6a });
     }
   }
   // upper walkway, roof overhang, posts and stairs
@@ -565,12 +581,14 @@ function lot(c) {
     b.box('paint', x, 6.27, z, 0.75, 0.2, 0.5, DARK, { bottom: true });
     b.quad('glass', [x - 0.3, 6.15, z - 0.2], [x + 0.3, 6.15, z - 0.2], [x + 0.3, 6.15, z + 0.2], [x - 0.3, 6.15, z + 0.2], 0xb8bcc2, { glow: [2.4, 2.0, 1.3, 0] });
     b.quad('pool', [x - 8, 0.085, z + 8], [x + 8, 0.085, z + 8], [x + 8, 0.085, z - 8], [x - 8, 0.085, z - 8], 0xffffff, { uvs: [[0, 0], [1, 0], [1, 1], [0, 1]] });
+    b.light(x, 5.9, z, { r: 17, i: 1.2, color: 0xffe9c4 });
     collide([x - 0.2, x + 0.2, z - 0.2, z + 0.2]);
   }
   // the roadside sign on the post world.js collides with
   const px = -26 * s.inward, pz = FRONT - 2.5, k = boardKey(atlas, s.name);
   b.box('paint', px, 2.1, pz, 0.32, 4.2, 0.32, 0x55585e);
   b.box('paint', px, 5.0, pz, 6.3, 1.72, 0.2, DARK, { bottom: true });
+  b.light(px, 4.4, pz, { r: 8, i: 0.55, color: s.kind === 'motel' ? 0xff8a8a : 0xffe2b8 });
   label(b, atlas, k, px, 5.0, pz + 0.11, 0, 6.1, 1.525, 1.0);
   label(b, atlas, k, px, 5.0, pz - 0.11, Math.PI, 6.1, 1.525, 1.0);
   if (s.kind === 'motel') {
