@@ -41,6 +41,56 @@ const COMMERCIAL = [[2, 0], [4, 1], [1, 2], [3, 2], [5, 3], [2, 4], [4, 5]];
 
 const SETBACK = 9;   // m from the property line to the front wall of a house
 
+// A smooth, irregular ridge: rx long, rz deep, h high. `rim` is its outline on the ground.
+function ridge(rx, rz, h, phase) {
+  const NR = 8, NS = 56, pos = [], index = [], rim = [];
+  for (let i = 0; i <= NR; i++) {
+    const u = i / NR;
+    for (let j = 0; j < NS; j++) {
+      const t = (j / NS) * Math.PI * 2;
+      const wob = 1 + 0.14 * Math.sin(3 * t + phase) + 0.08 * Math.sin(5 * t + phase * 2.3);
+      const x = Math.cos(t) * u * rx * wob, z = Math.sin(t) * u * rz * wob;
+      const summits = 0.8 + 0.2 * Math.sin(x * 0.028 + phase * 3) * Math.cos(z * 0.04 + phase);
+      pos.push(x, h * 0.5 * (1 + Math.cos(Math.PI * u)) * summits - 0.6, z);
+      if (i === NR) rim.push([x, z]);
+    }
+  }
+  for (let i = 0; i < NR; i++) {
+    for (let j = 0; j < NS; j++) {
+      const a = i * NS + j, b = i * NS + ((j + 1) % NS);
+      index.push(a, b, a + NS, b, b + NS, a + NS);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geometry.setIndex(index);
+  geometry.computeVertexNormals();
+  return { geometry, rim };
+}
+
+// Tree crowns seen from far off, tiling seamlessly.
+function canopyTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  let s = 7;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  g.fillStyle = '#3b5233';
+  g.fillRect(0, 0, 256, 256);
+  const shades = ['#2f452a', '#354c2e', '#425a37', '#4b623b', '#3a4f30'];
+  for (let i = 0; i < 1100; i++) {
+    const x = rnd() * 256, y = rnd() * 256, r = 3 + rnd() * 5;
+    g.fillStyle = shades[Math.floor(rnd() * shades.length)];
+    for (const dx of [-256, 0, 256]) {
+      for (const dy of [-256, 0, 256]) { g.beginPath(); g.arc(x + dx, y + dy, r, 0, Math.PI * 2); g.fill(); }
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export function buildWorld(scene, rng) {
   const roadC = [];
   for (let i = 0; i <= BLOCKS; i++) roadC.push(-BLOCKS / 2 * PITCH + i * PITCH);
@@ -273,12 +323,27 @@ export function buildWorld(scene, rng) {
   for (let t = -B2; t <= B2; t += 9) {
     for (const [x, z] of [[t, B2 + 3], [t, -B2 - 3], [B2 + 3, t], [-B2 - 3, t]]) trees.push({ x: x + R(-2, 2), z: z + R(-2, 2), s: R(1.2, 1.9), far: true });
   }
-  // distant hills
-  const hillMat = lam(0x4f6b34);
+  // distant hills: long, low wooded ridges with the long side facing town. Scenery only; the
+  // airfields move or remove the ones on their ground (userData.hill).
+  const hillMat = lam(0xffffff, { map: canopyTexture() });
+  hillMat.userData.worldUV = 60;
   for (let k = 0; k < 14; k++) {
     const a = (k / 14) * Math.PI * 2, d = half + R(140, 240);
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(R(70, 130), R(30, 70), 7), hillMat);
+    const r = R(70, 130), h = R(30, 70);
+    const { geometry, rim } = ridge(r * 1.9, r, h * 0.7, k * 1.7);
+    const hill = new THREE.Mesh(geometry, hillMat);
+    const turn = Math.atan2(-Math.cos(a), -Math.sin(a)), cos = Math.cos(turn), sin = Math.sin(turn);
+    hill.rotation.y = turn;
     hill.position.set(Math.cos(a) * d, 0, Math.sin(a) * d);
+    // Keep them off the town and out of the lake (water: x +-620, z 340..980).
+    const touches = (test) => rim.some(([x, z]) => test(hill.position.x + x * cos + z * sin, hill.position.z - x * sin + z * cos));
+    const inTown = (x, z) => Math.abs(x) < half + 12 && Math.abs(z) < half + 12;
+    const inLake = (x, z) => Math.abs(x) < 640 && z > 305 && z < 1000;
+    if (Math.sin(a) > 0.5 && touches(inLake)) hill.position.z = 1000 + r * 1.9;   // far shore
+    for (let n = 0; n < 40 && (touches(inTown) || touches(inLake)); n++) {
+      hill.position.x += Math.cos(a) * 20; hill.position.z += Math.sin(a) * 20;
+    }
+    hill.userData.hill = true;
     scene.add(hill);
   }
   // water tower

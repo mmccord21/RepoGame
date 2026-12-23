@@ -8,6 +8,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { makeAirstrip, setAirfieldLights } from './airstripmodels.js';
 import { loadPlane } from './planemodel.js';
+import { PLANE_TYPES, PLANE_COLORS } from './jobs.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -33,16 +34,25 @@ const field = makeAirstrip({ ground: true });
 scene.add(field);
 const A = field.userData.anchors;
 
-// Plane parked on the first tie-down, nose toward the runway (-X).
-const plane = await loadPlane(undefined, { tailNumber: 'N4127K' });
+// Plane parked on a tie-down, nose toward the runway (-X). ?type= picks it and the one on the runway.
+const TYPE = new URLSearchParams(location.search).get('type') || 'highWing';
+const plane = await loadPlane(undefined, { type: TYPE, tailNumber: 'N4127K' });
 // line the main wheels up with the tie-down spot
 plane.root.rotation.y = A.tieDownYaw;
 plane.root.position.copy(A.tieDowns[1]).add(new THREE.Vector3(0, 0, -plane.mainGearZ).applyAxisAngle(new THREE.Vector3(0, 1, 0), A.tieDownYaw));
 scene.add(plane.root);
 // A second copy on the runway, ready to roll.
-const plane2 = await loadPlane(undefined, { tailNumber: 'N58JX' });
+const plane2 = await loadPlane(undefined, { type: TYPE, tailNumber: 'N58JX' });
 plane2.root.position.copy(A.runwayEndA).add(new THREE.Vector3(0, 0, 30));
 scene.add(plane2.root);
+// The other types on the other tie-downs, as they are parked in the game.
+const others = Object.keys(PLANE_TYPES).filter((t) => t !== TYPE);
+const fleet = await Promise.all(others.map((type, i) => loadPlane(undefined, { type, paint: PLANE_COLORS[i], tailNumber: `N${100 + i}FL`, still: true })));
+fleet.forEach((p, i) => {
+  p.root.rotation.y = A.tieDownYaw;
+  p.root.position.copy(A.tieDowns[[0, 2, 3, 4, 5][i] % A.tieDowns.length]).add(new THREE.Vector3(0, 0, -p.mainGearZ).applyAxisAngle(new THREE.Vector3(0, 1, 0), A.tieDownYaw));
+  scene.add(p.root);
+});
 document.getElementById('info').textContent =
   `${plane.source} · span ${plane.dims.x.toFixed(1)} m · length ${plane.dims.z.toFixed(1)} m · height ${plane.dims.y.toFixed(1)} m · prop: ${plane.parts.prop ? 'yes' : 'no'}`;
 
@@ -122,10 +132,11 @@ renderer.setAnimationLoop(() => {
   if ($('prop').checked) for (const p of [plane, plane2]) p.spinProp(t * 140);
   // wiggle the controls on the runway plane so the hinges can be checked
   plane2.setControls({ aileron: Math.sin(t * 1.3), elevator: Math.sin(t * 0.9), rudder: Math.sin(t * 0.7), flaps: (Math.sin(t * 0.5) + 1) / 2 });
+  plane2.setGear(Math.sin(t * 0.6) * 1.5 + 0.5);                        // retractables cycle
   plane.update(t); plane2.update(t);
   sun.position.copy(controls.target).add(new THREE.Vector3(60, 120, 40));
   sun.target.position.copy(controls.target);
   controls.update();
   composer.render();
 });
-window.__airstrip = { field, plane, plane2, scene, camera, controls, setView };
+window.__airstrip = { field, renderer, fleet, plane, plane2, scene, camera, controls, setView };

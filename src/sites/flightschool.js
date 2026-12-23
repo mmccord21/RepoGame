@@ -17,6 +17,7 @@ import { Plane, makeRunway as flightRunway, approachInfo, KT, FT, makePlaceholde
 import { makeRunway, makeTaxiway, makeApron, makeTieDown, makeHangar, makeFBO, makeWindsock, makeBeacon, setAirfieldLights } from '../airstripmodels.js';
 import { loadPlane } from '../planemodel.js';
 import { canTakeCheckride, PILOT_GATE } from '../calls.js';
+import { PLANE_COLORS } from '../jobs.js';
 import { saveState } from '../state.js';
 import * as UI from '../ui.js';
 import { G } from '../game.js';
@@ -36,6 +37,8 @@ const TAXI_X = -420;
 const TIE = { x: TAXI_X, z: 30, heading: 0 }; // parked facing the taxiway (+Z)
 const HOLD = { x: TAXI_X, z: 80 };            // hold-short line, just off the runway
 const DOOR = { x: -395, z: -9.5 };            // school front door (faces the road)
+// other people's airplanes on the apron (scenery): [type, PLANE_COLORS index, x, tail number]
+const RAMP = [['trainer', 1, TIE.x - 16, 'N84WF'], ['taildragger', 3, TIE.x - 34, 'N3157Y'], ['biplane', 0, TIE.x + 16, 'N9QG']];
 const PATTERN_ALT = 120;                       // m (~400 ft): small field, arcade pattern
 const PRACTICE_RADIUS = 3500;
 
@@ -73,6 +76,7 @@ export const LESSONS = [
 
 // ---------------- Module state ----------------
 let plane = null, model = null, gateMesh = null, field = null;
+let ramp = null;            // THREE.Group of the parked scenery planes
 let lesson = null;          // { def, i, t, notes[], landing }
 const buildingBoxes = [];   // colliders the plane can hit (world space, with heights)
 let wasNight = null;
@@ -107,6 +111,11 @@ export const flightschool = {
     model.root.position.y = -plane.spec.gearHeight;   // model wheels touch y = 0; flight origin is the CG
     model.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     holder.add(model.root);
+    const others = await Promise.all(RAMP.map(([type, c, , tail]) => loadPlane(undefined, { type, paint: PLANE_COLORS[c], tailNumber: tail, still: true })));
+    ramp = new THREE.Group();
+    ramp.name = 'schoolRamp';
+    others.forEach((p, i) => { p.root.position.set(RAMP[i][2], 0, TIE.z); p.root.userData.dims = p.dims; ramp.add(p.root); });
+    G.scene.add(ramp);
   },
 
   // West of town, clear of the lake (z > B2 + 20) and of the east side.
@@ -126,7 +135,12 @@ export const flightschool = {
   obstacles() {
     if (G.mode === 'plane' || !plane) return [];
     const p = plane.position, h = plane.heading, lx = Math.cos(h), lz = -Math.sin(h);   // +X body axis (left wing)
-    return [...carObstacles(p.x, p.z, h, 8, 1.6), { x: p.x + lx * 4.5, z: p.z + lz * 4.5, r: 1 }, { x: p.x - lx * 4.5, z: p.z - lz * 4.5, r: 1 }];
+    const out = [...carObstacles(p.x, p.z, h, 8, 1.6), { x: p.x + lx * 4.5, z: p.z + lz * 4.5, r: 1 }, { x: p.x - lx * 4.5, z: p.z - lz * 4.5, r: 1 }];
+    for (const { position: at, userData: { dims } } of ramp?.children || []) {
+      for (const k of [-0.31, 0, 0.29]) out.push({ x: at.x, z: at.z + k * dims.z, r: 1 });
+      for (const k of [-1, 1]) out.push({ x: at.x + k * (dims.x / 2 - 1.3), z: at.z, r: 1.2 });
+    }
+    return out;
   },
 
   waypoint() {
@@ -143,6 +157,7 @@ export const flightschool = {
 
   update(dt, t) {
     field?.userData.update?.(t);
+    if (ramp) ramp.visible = G.focus.x < -150;
     if (model) {
       const i = plane.input;
       model.setControls({ aileron: i.roll, elevator: i.pitch, rudder: i.rudder, flaps: plane.flapPos / 3 });
@@ -170,7 +185,7 @@ function buildField() {
   }
   // The distant hills on the west side would sit on the field: take those out.
   for (const o of [...scene.children]) {
-    if (o.isMesh && o.geometry?.type === 'ConeGeometry' && o.position.x < -300 && Math.abs(o.position.z) < 320) scene.remove(o);
+    if (o.userData.hill && o.position.x < -300 && Math.abs(o.position.z) < 320) scene.remove(o);
   }
 
   // Ground: the town's grass ends ~583 m out; carry it under the whole runway and pattern.
