@@ -48,8 +48,8 @@ export const lake = {
   waypoint() {
     const L = G.world.lake;
     if (G.mode === 'boat') return { x: L.recovery.x, z: L.recovery.z, name: L.recovery.name };
-    const job = G.state.job;
-    if (job?.kind === 'boat' && job.slipKnown && !job.hooked && G.waypointId === 'marina-slip') {
+    const job = boatJobHere();
+    if (job?.slipKnown && !job.hooked && G.waypointId === 'marina-slip') {
       const sl = L.slips[job.slipIdx];
       return { x: sl.board.x, z: sl.board.z, name: `Slip ${sl.id}` };
     }
@@ -87,6 +87,11 @@ export const lake = {
   },
 };
 
+// Each town has its own water: a boat file only concerns the marina of the town it was written for.
+function boatJobHere() {
+  const job = G.state.job;
+  return job?.kind === 'boat' && (job.town || HOME_TOWN) === G.world.town ? job : null;
+}
 const targetOpts = (job) => ({ model: job.vehicle.model, color: job.vehicle.color, name: job.vehicle.name, reg: job.vehicle.plate });
 
 // ---------------- Marina: moored boats ----------------
@@ -105,7 +110,7 @@ function spawnMarina(seed) {
   G.boatTarget = null;
   const r = mulberry32((seed ^ 0x5bd1e995) >>> 0);
   const job = G.state.job;
-  const isBoatJob = job?.kind === 'boat';
+  const isBoatJob = !!boatJobHere();
   const models = Object.keys(BOAT_TYPES);
   let decoys = isBoatJob ? 2 : 0;
   const piers = new Map();      // pier x → { boats, ropes }
@@ -332,9 +337,8 @@ function saveBoatPos() {
 
 // The case says you have the boat but you're not in it (the page was reloaded): back to the wheel.
 function resumeAboard() {
-  const job = G.state.job;
-  if (G.boating || job?.kind !== 'boat' || !job.hooked || job.settling) return;
-  if ((job.town || HOME_TOWN) !== G.state.town) return;       // it's on the other town's water
+  const job = boatJobHere();
+  if (G.boating || !job?.hooked || job.settling) return;
   const mesh = makeBoat(targetOpts(job));
   let at = job.boatAt;
   if (!at) {                                                  // no saved position: start from its slip

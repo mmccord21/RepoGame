@@ -93,6 +93,8 @@ function boatKnock(job, world, place, hours, rng) {
   const slip = world.lake?.slips[job.slipIdx];
   const M = TOWNS[job.town || HOME_TOWN].marina;
   if (place.kind === 'marina') {
+    // the other town's water: nobody at this marina knows the boat
+    if (place.name !== M.name) return { speaker: place.name, text: open ? `"${b.name}? Not in any slip of mine."` : "Closed, and nobody around to ask." };
     const at = (h) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`, piers = M.piers === 3 ? 'A, B and C' : 'A and B';
     if (!open) return { speaker: 'Sign on the door', text: `${M.sign} — open ${at(M.open[0])}–${at(M.open[1])}. Slips are on piers ${piers}. (Nobody's here to ask… but nobody's here to watch, either.)` };
     if (job.slipKnown) return { speaker: M.keeper, text: `"Told you already — slip ${slip.id}. Go on, I'm busy."` };
