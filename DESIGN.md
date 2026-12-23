@@ -260,6 +260,18 @@ Planned as three waves so several agents can work at once, each on its own git b
 
 **Towns and travel** ✅ 2026-12-23 — three small towns with highway trips between them, two marinas, and repo flights from Cedar Valley to the flight school field in Westfield (§13).
 
+**Feel pass** *(before Phase D)* — wave 1 ✅ built 2026-12-23
+Goal: one night car repo that looks, sounds and plays great. The same work then carries over to boats and planes.
+
+- **Doors:** someone answers, and you choose the truth, a cover story or cash. A bad lie spooks the debtor (`src/doorstep.js`, `casework.js`, `jobs.js`).
+- **Night and depth:** street, porch, shop and dock lamps light the ground and walls; motion floodlights, headlight beams, a flashlight (on by default, L), moon and stars, contact shadows and a colour grade by hour (`src/nightlights.js`). Low gets none of the new lamp lighting.
+- **Interface:** restyled HUD, phone and case file, a case title card and agent captions (§9, `src/sites/story.js`), and the flight HUD overlap fixed.
+- **Sound:** recorded CC0 samples for the truck, footsteps, winch, doors, ambience, sirens, tension music, boat and plane, with volume controls in the phone (`src/sites/sound.js`, `src/sound/`).
+
+*Not checked yet:* nobody has listened to the sound, so volumes and loop joins need ears; driving feel and frame rate, phones, a real boat run and a full plane case.
+
+*Wave 2, after wave 1 is played:* stakeouts with binoculars and a camera, photos pinned to an evidence board; hands-on hooking, talking the owner down, motion lights as a hazard; road events you play instead of picking from a card.
+
 **Phase D — Regional airport**
 - Pretexts and disguises, tower radio, hangar rows, FBO staff with routines
 - Twins and turboprops, fuel planning, mechanic's liens

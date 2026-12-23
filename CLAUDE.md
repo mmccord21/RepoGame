@@ -50,6 +50,14 @@ Asset pipeline: `node scripts/build-plane.mjs assets/plane/cessna172.glb public/
 
 **People:** `people.js` is the API (`makeCharacter`, `makePlayerCharacter`); `src/characters/` mixes the modular Quaternius parts into one skinned mesh per person (`rig.js`, `mesh.js`), with colours and painted details in one shared shader (`material.js`, `looks.js`), hats and kit (`accessories.js`), and idle poses, gaze and stride matching (`character.js`). Crowd habits live in `crowd.js`.
 
+**The door:** `casework.js` runs a knock (choices and replies, with outcomes in `jobs.js`); `doorstep.js` only stages it and holds the camera through `G.shot`. Door positions are hard-coded per building kind in its `doorOf()`, so moving a door in `scenery/` means updating it there.
+
+**Night:** `nightlights.js` paints fixed lamps (`addLight()`) into a top-down light map that lit materials sample, loops over moving lights in the same shader, and draws headlight beams, contact shadows and the sky. It adds no THREE lights. `isLit(x, z)` is there for gameplay. The `nightRich` quality flag is off on Low, and switching up from Low needs a reload.
+
+**Sound:** `sites/sound.js` watches `G` and plays the CC0 samples in `public/sounds/` listed in `sound/manifest.js` (`sound/engine.js` does the playback; a missing file is silent). Other code plays one with a `gamesound` window event.
+
+**HUD:** the bottom of the screen is one stack, `#dock` in `index.html` (dialog, prompt, caption, instruments); put new bottom items inside it or they will overlap. `#hud` carries `data-mode`. `sites/story.js` shows the case title card and captions.
+
 **Scenery:** `world.js` draws a town's ground, roads and countryside and passes on the `houseLots` / `shops` / `yard` records from `towns.js`; `sites/scenery.js` draws the buildings from `src/scenery/`: `houses.js` and `yard.js`, `shops.js` (one storefront style per business), `impound.js`, `street.js` (curbs, crossings, signs, furniture, power lines), `birds.js`. `kit.js` is the geometry builder and the shared materials: everything opaque is one material over a texture array, so each block is a base mesh plus a near-only detail mesh (`sceneryDist` in the quality preset); `signs.js` paints all lettering into one atlas. `trees.js` draws full trees only within the preset's `treeDist` and photographed cards beyond it.
 
 **Playtesting:** on the dev server the phone's ⚙ tab has shortcuts (`sites/playtest.js`): money, unlocks, ring a car/boat/plane file, move the truck to a site. They are left out of production builds.
