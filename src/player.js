@@ -9,9 +9,10 @@ import { peopleReady, makePlayerCharacter } from './people.js';
 import { Walker } from './foot.js';
 import * as UI from './ui.js';
 import { G, keys, piloting } from './game.js';
+import { makeHeadlightBeams, makeTorchBeam, spotCookies, flashlightOn, usingLightMap } from './nightlights.js';
 
 // ---------------- Truck ----------------
-let truckMesh, headlamp;
+let truckMesh, spot, beams, torchBeam;
 export function buildTruck() {
   const s = G.state, scene = G.scene, truck = G.truck;
   const prev = truck ? { x: truck.x, z: truck.z, rot: truck.rot } : G.world.spawn;
@@ -21,11 +22,7 @@ export function buildTruck() {
     ? makeTowTruckGLB({ color: truckColor })
     : makeTowTruck({ color: truckColor, kind: s.upgrades.wheelLift ? 'wheellift' : 'hook' });
   scene.add(truckMesh);
-  headlamp = new THREE.SpotLight(0xfff2d0, 0, 60, 0.55, 0.5, 1.2);
-  const anchor = truckMesh.userData.lampAnchor;
-  anchor.add(headlamp);
-  const tgt = new THREE.Object3D(); tgt.position.set(0, -1, 14); anchor.add(tgt);
-  headlamp.target = tgt;
+  if (!spot) buildLamps(scene);
   G.truck = new Vehicle(truckMesh, {
     x: prev.x, z: prev.z, rot: prev.rot, length: truckMesh.userData.length || 6.2, width: truckMesh.userData.width || 2.2,
     maxSpeed: s.upgrades.engine ? 27 : 22, accel: s.upgrades.engine ? 11 : 8.5,
@@ -39,10 +36,47 @@ export function hitchPos() {
   return { x: truck.x - truck.fx * back, z: truck.z - truck.fz * back };
 }
 
+// One spot light does for the truck's low beams, your flashlight and a boat's bow lamp (one, always:
+// adding or removing lights recompiles every material). The shafts in the air are two cheap cones.
+function buildLamps(scene) {
+  spot = new THREE.SpotLight(0xfff2d0, 0, 60, 0.6, 0.7, 1.3);
+  beams = makeHeadlightBeams();
+  torchBeam = makeTorchBeam();
+  scene.add(spot, spot.target, beams, torchBeam);
+}
+function throwLight(kind, color, intensity, angle, penumbra, distance, decay) {
+  spot.color.setHex(color);
+  Object.assign(spot, { intensity, angle, penumbra, distance, decay });
+  const map = usingLightMap() ? spotCookies()[kind] : null;    // the beam's shape (not on Low)
+  if (spot.map !== map) spot.map = map;
+}
 export function updateTruckLights(night) {
-  headlamp.intensity = night ? 40 : 0;
-  for (const m of truckMesh.userData.headlights || []) m.material.emissiveIntensity = night ? 1.5 : 0;
-  for (const m of truckMesh.userData.taillights || []) m.material.emissiveIntensity = night ? 0.8 : 0;
+  const truck = G.truck, driving = night && G.mode === 'truck';
+  for (const m of truckMesh.userData.headlights || []) m.material.emissiveIntensity = driving ? 2.6 : 0;
+  for (const m of truckMesh.userData.taillights || []) m.material.emissiveIntensity = night ? (driving ? 1.2 : 0.45) : 0;
+  beams.visible = torchBeam.visible = false;
+  if (flashlightOn()) {
+    const W = G.walker, fx = Math.sin(W.rot), fz = Math.cos(W.rot);
+    throwLight('torch', 0xeaf2ff, 170, 0.45, 0.4, 36, 1.3);
+    spot.position.set(W.x + fx * 0.35, W.y + 1.3, W.z + fz * 0.35);
+    spot.target.position.set(W.x + fx * 8, W.y + 0.1, W.z + fz * 8);
+    torchBeam.position.copy(spot.position);
+    torchBeam.lookAt(spot.target.position);
+    torchBeam.visible = usingLightMap();
+  } else if (night && G.mode === 'boat' && G.ride) {
+    const R = G.ride, fx = Math.sin(R.rot), fz = Math.cos(R.rot);
+    throwLight('headlight', 0xfff2d0, 70, 0.55, 0.8, 45, 1.3);
+    spot.position.set(R.x + fx * 3, 2, R.z + fz * 3);
+    spot.target.position.set(R.x + fx * 17, 0, R.z + fz * 17);
+  } else {
+    const fx = truck.fx, fz = truck.fz, x = truck.x + fx * truck.length / 2, z = truck.z + fz * truck.length / 2;
+    throwLight('headlight', 0xfff0d0, driving ? 260 : 0, 0.62, 0.6, 62, 1.3);
+    spot.position.set(x - fx * 0.2, 1.3, z - fz * 0.2);
+    spot.target.position.set(x + fx * 14, 0, z + fz * 14);
+    beams.position.set(x, 0.95, z);
+    beams.rotation.y = truck.rot;
+    beams.visible = driving && usingLightMap();
+  }
 }
 
 // Driving input + collisions, the odometer, then walking if you're out of the truck.

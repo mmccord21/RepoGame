@@ -1,4 +1,4 @@
-// Renderer, scene, camera, skies (HDRI + fallback), bloom and the graphics-quality presets.
+// Renderer, scene, camera, skies (HDRI + fallback), bloom, the time-of-day grade and the graphics-quality presets.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -7,15 +7,17 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { PRESETS, loadGfx, saveGfx } from './quality.js';
 import { G } from './game.js';
+import { installNightShading, updateNightLights } from './nightlights.js';
 
 const canvas = document.getElementById('game');
 export const gfx = loadGfx();
+// Before anything compiles: the night shading goes into every lit material (not on a Low load).
+if (PRESETS[gfx.preset].nightRich) installNightShading();
 export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
 export const scene = new THREE.Scene();
 export const camera = new THREE.PerspectiveCamera(62, 1, 0.5, 1500);
 // Image-based lighting for reflections on PBR materials (cars, glass, chrome).
@@ -50,16 +52,14 @@ for (const k of ['day', 'dusk']) {
     sky[k + 'Env'] = pmrem.fromEquirectangular(tex).texture;
   });
 }
-export function applySky(h) {
+export function applySky(h, grade = gradeAt(h)) {
   const isDay = h >= 7.5 && h < 17.5;
   const isDusk = (h >= 5.6 && h < 7.5) || (h >= 17.5 && h < 19.6);
   const tex = isDay ? sky.day : isDusk ? sky.dusk : null;
   if (tex) {
     scene.background = tex;
-    // fade the dusk sky in/out at the edges of night
-    let k = 1;
-    if (isDusk) k = h < 12 ? Math.min(1, (h - 5.6) / 0.9) : Math.min(1, (19.6 - h) / 0.9);
-    scene.backgroundIntensity = isDay ? 1 : 0.25 + 0.75 * k;
+    // the sunset HDR is far brighter than the daytime one: the grade holds each down by the hour
+    scene.backgroundIntensity = isDay ? grade.day : grade.dusk;
     scene.environment = isDay ? sky.dayEnv : sky.duskEnv;
   } else {
     if (scene.background && !scene.background.isColor) { scene.background = null; G.world.setTimeOfDay(h); }
@@ -68,12 +68,61 @@ export function applySky(h) {
   }
 }
 
+// ---------------- Time-of-day grade ----------------
+// One row per hour of note, blended between. exposure; how bright the sunset and daytime skies are;
+// reflections (image-based light); bloom strength and threshold; saturation; contrast (s-curve);
+// lift (tint in the shadows); gain (tint in the lights); vignette.
+const row = (h, exposure, dusk, day, env, glow, threshold, saturation, contrast, lift, gain, vignette) =>
+  ({ h, v: [exposure, dusk, day, env, glow, threshold, saturation, contrast, ...lift, ...gain, vignette] });
+const NIGHT = [1.18, 0.12, 0.8, 0.10, 0.7, 0.84, 0.92, 0.12, [0.002, 0.008, 0.022], [0.98, 1.0, 1.04], 0.36];
+const NOON = [1.05, 0.55, 1.0, 0.70, 0.05, 1.0, 1.03, 0.07, [0, 0, 0], [1, 1, 1], 0.14];
+const GRADE = [
+  row(0, ...NIGHT),
+  row(5.2, ...NIGHT),
+  row(6.3, 0.92, 0.34, 0.8, 0.30, 0.35, 0.9, 1.04, 0.09, [0.006, 0.006, 0.02], [1.05, 0.99, 0.95], 0.26),
+  row(7.5, 0.98, 0.55, 0.75, 0.55, 0.12, 1.0, 1.05, 0.08, [0.004, 0.004, 0.01], [1.03, 0.99, 0.96], 0.18),
+  row(9, ...NOON),
+  row(16, ...NOON),
+  row(17.5, 0.98, 0.52, 0.82, 0.52, 0.12, 0.97, 1.09, 0.10, [0.004, 0.002, 0.012], [1.05, 0.99, 0.92], 0.2),
+  row(18.75, 0.98, 0.25, 0.8, 0.40, 0.3, 0.93, 1.12, 0.14, [0.01, 0.007, 0.032], [1.07, 0.98, 0.92], 0.26),
+  row(19.6, 1.05, 0.13, 0.8, 0.14, 0.55, 0.86, 1.02, 0.14, [0.004, 0.006, 0.028], [1.0, 0.99, 1.02], 0.32),
+  row(20.5, ...NIGHT),
+  row(24, ...NIGHT),
+];
+const now = new Array(GRADE[0].v.length);
+export function gradeAt(h) {
+  let i = 0;
+  while (i < GRADE.length - 2 && h >= GRADE[i + 1].h) i++;
+  const a = GRADE[i], b = GRADE[i + 1], k = Math.max(0, Math.min(1, (h - a.h) / (b.h - a.h)));
+  for (let n = 0; n < now.length; n++) now[n] = a.v[n] + (b.v[n] - a.v[n]) * k;
+  const [exposure, dusk, day, env, glow, threshold, saturation, contrast, l0, l1, l2, g0, g1, g2, vignette] = now;
+  return { exposure, dusk, day, env, glow, threshold, saturation, contrast, lift: [l0, l1, l2], gain: [g0, g1, g2], vignette };
+}
+
 // Post-processing: bloom makes headlights, streetlights and lightbars glow at night.
 export const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 export const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.4, 0.85);
 composer.addPass(bloom);
-composer.addPass(new OutputPass());
+const output = new OutputPass();
+composer.addPass(output);
+// The grade runs in the output pass, on the finished picture, so it costs no pass of its own.
+const grading = {
+  uLift: { value: new THREE.Vector3() }, uGain: { value: new THREE.Vector3(1, 1, 1) },
+  uSat: { value: 1 }, uContrast: { value: 0 }, uVignette: { value: 0 },
+};
+Object.assign(output.uniforms, grading);
+output.material.fragmentShader = output.material.fragmentShader
+  .replace('void main() {', 'uniform vec3 uLift; uniform vec3 uGain; uniform float uSat; uniform float uContrast; uniform float uVignette;\n\t\tvoid main() {')
+  .replace(/}\s*$/, `
+      vec3 c = gl_FragColor.rgb;
+      c = c * uGain + uLift * ( 1.0 - c );
+      c = mix( vec3( dot( c, vec3( 0.2126, 0.7152, 0.0722 ) ) ), c, uSat );
+      c = mix( c, c * c * ( 3.0 - 2.0 * c ), uContrast );
+      c *= 1.0 - uVignette * smoothstep( 0.24, 0.8, length( ( vUv - 0.5 ) * vec2( 1.0, 0.86 ) ) );
+      c += ( fract( sin( dot( gl_FragCoord.xy, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) - 0.5 ) / 255.0;  // no banding in the night sky
+      gl_FragColor.rgb = clamp( c, 0.0, 1.0 );
+    }`);
 export function resize() {
   const q = PRESETS[gfx.preset];
   const pr = Math.min(devicePixelRatio, q.pixelRatio);
@@ -103,15 +152,24 @@ export function applyQuality(name) {
   G.trees?.group.children.forEach((m) => { if (m.userData.far) m.visible = q.farTrees; });
 }
 
-// Night/day: bloom, IBL strength and fog distance follow the clock. Called once per frame.
+// Night/day: exposure, sky, bloom, reflections, fog distance, grade and lamps follow the clock.
+// Called once per frame.
 export function updateLighting(dt, hours, night) {
+  const grade = gradeAt(hours);
   G.world.setTimeOfDay(hours);
-  applySky(hours);
+  applySky(hours, grade);
   const vd = G.quality.viewDist / 520;
   scene.fog.near *= vd; scene.fog.far *= vd;
-  bloom.strength += ((night ? 0.9 : 0.05) - bloom.strength) * Math.min(1, dt * 2);
-  bloom.threshold = night ? 0.8 : 1.0;
-  scene.environmentIntensity = night ? 0.12 : 0.7;
+  renderer.toneMappingExposure = grade.exposure;
+  bloom.strength += (grade.glow - bloom.strength) * Math.min(1, dt * 2);
+  bloom.threshold = grade.threshold;
+  scene.environmentIntensity = grade.env;
+  grading.uLift.value.fromArray(grade.lift);
+  grading.uGain.value.fromArray(grade.gain);
+  grading.uSat.value = grade.saturation;
+  grading.uContrast.value = grade.contrast;
+  grading.uVignette.value = grade.vignette;
+  updateNightLights(dt, hours, night);
 }
 
 export function render(frameNo) {

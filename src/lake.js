@@ -86,7 +86,7 @@ export function buildLake(scene, world, spec) {
     k.cyl(x, y, z, 0.07, 0.05, h, 0x2b3138, SURF.paint);
     k.soft(x, y + h + 0.08, z, 0.34, 0.16, 0.34, 0x20252b, SURF.paint, { r: 0.05 });
     k.soft(x, y + h - 0.02, z, 0.22, 0.08, 0.22, 0xffe2ac, SURF.lamp, { r: 0.02 });
-    pools.push({ x, y: y + 0.02, z, r: pool });
+    pools.push({ x, y: y + 0.02, z, r: pool, h });
   };
 
   chunk((k) => officeBuilding(k, ox, oz, R, lampPost, spec));
@@ -230,6 +230,7 @@ export function buildLake(scene, world, spec) {
   scene.add(shadeMesh);
   const pool = lightPools(pools);
   scene.add(pool);
+  lake.lamps = pools; lake.poolMesh = pool;      // for the night lights (sites/lake.js)
 
   // lake bounds for boats (the shoreline and far edges)
   lake.inWater = (x, z) => z > SHORE_Z + 1 && z < W.maxZ - 20 && x > W.minX + 20 && x < W.maxX - 20;
