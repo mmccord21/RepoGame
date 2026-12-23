@@ -18,6 +18,7 @@ const POSES = {
   phone: { armR: [-0.12, -0.94, 0.3], foreR: [0.32, 0.34, 0.88], head: 0.36, phone: true },
   film: { armR: [-0.2, -0.3, 0.93], foreR: [0.14, 0.72, 0.68], phone: true },
   talk: { armR: [-0.22, -0.94, 0.24], foreR: [-0.12, 0.04, 0.99], gesture: true },
+  knock: { armR: [-0.2, -0.35, 0.91], foreR: [0.08, 0.82, 0.56], handR: [0.04, 0.35, 0.94], rap: true },
 };
 export const POSE_NAMES = Object.keys(POSES);
 
@@ -178,6 +179,7 @@ export class Character {
         d.y += Math.sin(this.time * 6) * 0.3 * beat;
         d.x += Math.sin(this.time * 3.7) * 0.22 * beat;
       }
+      if (pose.rap) d.z += Math.max(0, Math.sin(this.time * 17)) * 0.45;   // knuckles on wood
       aim(this.keep(elbow), wrist, d.normalize().applyQuaternion(qr), w);
       const hand = pose[`hand${s}`], finger = this.bones[`Middle1${s}`];
       if (hand && finger) aim(this.keep(wrist), finger, d.fromArray(hand).normalize().applyQuaternion(qr), w);
