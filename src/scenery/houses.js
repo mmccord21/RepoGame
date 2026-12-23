@@ -4,6 +4,8 @@
 // A house is written in its own frame: the front wall is the z = 0 plane, +z faces the street,
 // the body runs back to z = -d, and x is across the lot.
 
+import { houseHash } from '../nightlights.js';
+
 export const STYLES = ['craftsman', 'ranch', 'colonial', 'cape', 'foursquare'];
 export const WALLS = [0x8fa68e, 0xe6dcc3, 0x6f849c, 0xeeebe2, 0xb98a68, 0x9c4f41, 0x66776c, 0xcbb072, 0xa9b0b5, 0x49607c];
 export const ROOFS = [0x6a6d73, 0x86705c, 0x928a80, 0x8a4c42, 0x5c6a74];
@@ -65,6 +67,8 @@ function wallPoint(wall, w, d, u, v, n) {
   return [-w / 2 - n, v, -d / 2 + u];
 }
 
+const OUT = { front: [0, 1], back: [0, -1], right: [1, 0], left: [-1, 0] };   // which way each wall faces
+
 function makeWalls(b, w, d, rnd) {
   const sides = (wall) => wall === 'left' || wall === 'right';
   const box = (wall, u, v, n, su, sv, sn, color, key = 'paint') => {
@@ -84,7 +88,12 @@ function makeWalls(b, w, d, rnd) {
   };
   const window = (wall, u, v, ww, wh, { shutters = null } = {}) => {
     face('paint', wall, u - ww / 2 - 0.11, v - wh / 2 - 0.1, u + ww / 2 + 0.11, v + wh / 2 + 0.12, 0.015, TRIM);
-    face('glass', wall, u - ww / 2, v - wh / 2, u + ww / 2, v + wh / 2, 0.03, 0x2b3b4c, { glow: glow() });
+    const lit = glow();
+    face('glass', wall, u - ww / 2, v - wh / 2, u + ww / 2, v + wh / 2, 0.03, 0x2b3b4c, { glow: lit });
+    if (lit[2] > 0 && v < 3) {            // a lit downstairs window spills a little onto the ground
+      const p = wallPoint(wall, w, d, u, v, 0.5), [nx, nz] = OUT[wall], tv = lit[3] > 0;
+      b.light(p[0], p[1], p[2], { nx, nz, r: 4.4, i: tv ? 0.35 : 0.55 * lit[0], color: tv ? 0x6f8cff : 0xffa64d });
+    }
     if (shutters != null) {
       for (const k of [-1, 1]) {
         const c = u + k * (ww / 2 + 0.32);
@@ -199,7 +208,9 @@ export function buildHouse(b, rnd, { style, w, d, wall, roof, garageX }) {
   W.door('front', 0, door);
   // porch light: most people leave it on
   W.box('front', 0.95, 2.28, 0.06, 0.2, 0.08, 0.14, DARK);
-  W.face('glass', 'front', 0.89, 2.02, 1.01, 2.24, 0.1, 0x8a8f96, { glow: rnd() < 0.75 ? [2.2, 1.45, 0.7, 0] : [0, 0, 0, 0] });
+  const porchLit = rnd() < 0.75;
+  W.face('glass', 'front', 0.89, 2.02, 1.01, 2.24, 0.1, 0x8a8f96, { glow: porchLit ? [2.6, 1.7, 0.8, 0] : [0, 0, 0, 0] });
+  if (porchLit) b.light(0.95, 2.15, 0.45, { nz: 1, r: 7, i: 1.15, color: 0xffb25c });
   W.box('front', 0.95, 1.99, 0.06, 0.16, 0.05, 0.12, DARK);
   const chimneySide = garageX != null ? -Math.sign(garageX) : (rnd() < 0.5 ? -1 : 1);
 
@@ -252,6 +263,12 @@ export function buildHouse(b, rnd, { style, w, d, wall, roof, garageX }) {
   if (garageX != null) {
     garage(b, garageX, wall, roof);
     feet.push([garageX - 1.95, garageX + 1.95, -9.5, -4.5]);
+  }
+  // some houses have a motion-sensor floodlight, over the garage door if there is one
+  const here = b.point(0, 0, 0);
+  if (houseHash(here.x, here.z) < 0.45) {
+    if (garageX != null) b.flood(garageX, 2.55, -4.4);
+    else b.flood(w / 2 - 0.4, 2.7, 0.08);
   }
   return { feet, porchDepth, door };
 }

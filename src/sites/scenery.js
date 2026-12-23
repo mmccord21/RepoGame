@@ -4,6 +4,7 @@
 import { G, mulberry32 } from '../game.js';
 import { TOWNS, HOME_TOWN, tripBetween } from '../towns.js';
 import { makeMaterials, Builder } from '../scenery/kit.js';
+import { usingLightMap } from '../nightlights.js';
 import { SignAtlas, label } from '../scenery/signs.js';
 import { buildHouse, STYLES, WALLS, ROOFS } from '../scenery/houses.js';
 import { buildYard } from '../scenery/yard.js';
@@ -231,7 +232,7 @@ function followNight() {
   const night = G.world.night;
   mats.uniforms.uNight.value = night;
   mats.pool.opacity = night * 0.3;
-  mats.pool.visible = night > 0.05;
+  mats.pool.visible = night > 0.05 && !usingLightMap();   // painted pools only where lamps light nothing
   return night;
 }
 
