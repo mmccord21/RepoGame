@@ -2,8 +2,10 @@
 // trees for a sense of speed, PAPI lights, a chase camera, the HUD and the prep-hook toggles.
 // Not part of the game; the airstrip site will build its own scene and reuse src/flight.js.
 import * as THREE from 'three';
-import { Plane, makeRunway, approachInfo, KT, FT } from './flight.js';
+import { Plane, makeRunway, approachInfo, specFor, PLANE_SPECS, KT, FT } from './flight.js';
 import { FlightPilot } from './flightpilot.js';
+import { loadPlane } from './planemodel.js';
+import { PLANE_TYPES } from './jobs.js';
 
 const DEG = Math.PI / 180;
 const $ = (id) => document.getElementById(id);
@@ -136,7 +138,16 @@ function updatePapis(p) {
 }
 
 // ---------- plane ----------
-const plane = new Plane({ groundAt, runways: [RWY] });
+// ?type= picks the airplane (the selector in the panel reloads the page with it).
+const TYPE = PLANE_SPECS[new URLSearchParams(location.search).get('type')] ? new URLSearchParams(location.search).get('type') : 'highWing';
+for (const [id, t] of Object.entries(PLANE_TYPES)) $('type').add(new Option(t.name, id, false, id === TYPE));
+$('type').addEventListener('change', (e) => { location.search = `?type=${e.target.value}`; });
+const holder = new THREE.Group();
+const plane = new Plane({ mesh: holder, spec: specFor(TYPE), groundAt, runways: [RWY] });
+const model = await loadPlane(undefined, { type: TYPE, tailNumber: 'N1FT' });
+model.setSit(false);                                   // flight.js pitches it
+model.root.position.y = -plane.spec.gearHeight;
+holder.add(model.root);
 plane.object.traverse((o) => { if (o.isMesh) o.castShadow = true; });
 scene.add(plane.object);
 let pilot = null;
@@ -144,24 +155,24 @@ let pilot = null;
 const STARTS = {
   apron: () => plane.reset({ x: 95, z: -380, heading: -Math.PI / 2 }),
   runway: () => plane.reset({ x: 0, z: -430, heading: 0 }),
-  final: () => { plane.reset({ x: 0, z: -2300, y: 2000 * Math.tan(3 * DEG) + plane.spec.gearHeight, heading: 0, speed: 34, throttle: 0.3 }); kb.flaps = 2; plane.flapPos = 2; },
+  final: () => { plane.reset({ x: 0, z: -2300, y: 2000 * Math.tan(3 * DEG) + plane.spec.gearHeight, heading: 0, speed: plane.spec.vApproach, throttle: 0.3 }); kb.flaps = 2; plane.flapPos = 2; },
   demo: () => { STARTS.runway(); pilot = new FlightPilot(plane, RWY); },
 };
 function start(kind) {
   pilot = null; crashedShown = false; landed = false;
   plane.fuel = $('lowFuel').checked ? 2 : plane.spec.fuelMax;
   plane.fuelScale = $('lowFuel').checked ? 20 : 1;
-  kb.throttle = 0; kb.flaps = 0; kb.pitch = 0; kb.roll = 0;
+  kb.throttle = 0; kb.flaps = 0; kb.pitch = 0; kb.roll = 0; kb.gear = true;
   STARTS[kind]();
   kb.throttle = plane.throttle;
   if (plane.holds.deadBattery) plane.engineRunning = false;
   message({ apron: 'On the apron. Taxi east onto the runway (A/D steer, R throttle, Space brakes).', runway: 'Lined up on the runway. R for full throttle, pull back (S) at the ROTATE cue.',
-    final: 'On a 2 km final, flaps 20. Keep the glideslope diamond centered, ~65 kt, flare at the threshold, then brake.', demo: 'Demo: the autopilot flies a full circuit. Press any flight key to take over.' }[kind]);
+    final: `On a 2 km final, flaps 20. Keep the glideslope diamond centered, ~${Math.round(plane.spec.vApproach * KT)} kt, flare at the threshold, then brake.`, demo: 'Demo: the autopilot flies a full circuit. Press any flight key to take over.' }[kind]);
 }
 
 // ---------- input ----------
 const keys = {};
-const kb = { pitch: 0, roll: 0, throttle: 0, flaps: 0 };
+const kb = { pitch: 0, roll: 0, throttle: 0, flaps: 0, gear: true };
 let paused = false, timeScale = 1, camMode = 0, muted = false;
 const FLIGHT_KEYS = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyX', 'KeyZ'];
 addEventListener('keydown', (e) => {
@@ -173,6 +184,7 @@ addEventListener('keydown', (e) => {
   const c = e.code;
   if (c === 'KeyX') kb.flaps = Math.min(3, kb.flaps + 1);
   if (c === 'KeyZ') kb.flaps = Math.max(0, kb.flaps - 1);
+  if (c === 'KeyG' && plane.spec.retract && !plane.onGround) kb.gear = !kb.gear;
   if (c === 'KeyK') { if (plane.engineRunning) plane.stopEngine(); else { const r = plane.startEngine(); if (!r.ok) message(r.reason); } }
   if (c === 'KeyC') camMode = (camMode + 1) % 3;
   if (c === 'KeyT') { const on = !(plane.assists.wingsLevel || plane.assists.pathHold); setAssists(on, on); }
@@ -209,7 +221,7 @@ function readInput(dt) {
   if (k('KeyR')) kb.throttle = Math.min(1, kb.throttle + dt * 0.6);
   if (k('KeyF')) kb.throttle = Math.max(0, kb.throttle - dt * 0.6);
   const rudder = (k('KeyE') ? 1 : 0) - (k('KeyQ') ? 1 : 0) + (plane.onGround ? rollT : 0);
-  return { throttle: kb.throttle, pitch: kb.pitch, roll: plane.onGround ? 0 : kb.roll, rudder: clamp(rudder, -1, 1), brake: k('Space') ? 1 : 0, flaps: kb.flaps };
+  return { throttle: kb.throttle, pitch: kb.pitch, roll: plane.onGround ? 0 : kb.roll, rudder: clamp(rudder, -1, 1), brake: k('Space') ? 1 : 0, flaps: kb.flaps, gear: kb.gear };
 }
 
 // ---------- messages / events ----------
@@ -217,6 +229,7 @@ let msgT = 0, crashedShown = false, landed = false;
 function message(t, secs = 6) { $('msg').textContent = t; $('msg').style.display = 'block'; msgT = secs; }
 function handleEvents() {
   for (const e of plane.drainEvents()) {
+    if (e.type === 'gear-up') message('Landed with the gear up. (G lowers it.) Press Backspace to try again.', 999);
     if (e.type === 'liftoff') message(`Wheels up at ${Math.round(e.ias * KT)} kt.`, 3);
     if (e.type === 'stall' && plane.state().agl > 3) message('STALL! Ease off the back pressure and add power.', 4);   // just above the runway it's a normal flare
     if (e.type === 'liftoff') landed = false;
@@ -294,13 +307,13 @@ function hud(dt) {
   $('hdg').textContent = String(Math.round(((-s.heading / DEG) % 360 + 360) % 360)).padStart(3, '0');   // compass: +Z = 360, clockwise
   $('thr').textContent = Math.round(s.throttle * 100);
   $('thrFill').style.width = `${s.throttle * 100}%`;
-  $('flaps').textContent = Math.round(s.flapPos * 10);
+  $('flaps').textContent = s.hasFlaps ? Math.round(s.flapPos * 10) : '—';
   $('fuel').textContent = s.fuel.toFixed(1);
   $('fuelFill').style.width = `${(s.fuel / plane.spec.fuelMax) * 100}%`;
   const mins = Math.round(s.endurance * 60);
   $('endur').textContent = s.engineRunning && isFinite(s.endurance) ? `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, '0')} left` : '';
   $('eng').textContent = s.engineRunning ? `Engine ${Math.round(s.fuelFlowGph * 10) / 10} gph` : 'Engine OFF (K)';
-  $('gnd').textContent = s.onGround ? s.surface : 'airborne';
+  $('gnd').textContent = `${s.retract ? `Gear ${s.gearPos >= 1 ? 'down' : s.gearPos <= 0 ? 'UP' : '…'} · ` : ''}${s.onGround ? s.surface : 'airborne'}`;
   $('assistLbl').textContent = `Assists: ${s.assists.wingsLevel || s.assists.pathHold ? 'ON' : 'OFF'}${pilot ? ' · DEMO' : ''}`;
   $('tscale').textContent = `${paused ? 'PAUSED' : timeScale !== 1 ? timeScale + '×' : ''}`;
   $('warn').classList.toggle('on', s.stallWarning && !s.crashed);
@@ -359,6 +372,9 @@ function tick(rdt) {
     const input = pilot ? pilot.update() : readInput(rdt);
     if (pilot) { kb.flaps = input.flaps; kb.throttle = input.throttle; }
     plane.update(dt, input);
+    model.setControls({ aileron: plane.input.roll, elevator: plane.input.pitch, rudder: plane.input.rudder, flaps: plane.flapPos / 3 });
+    model.setGear(plane.gearPos);
+    model.spinProp(plane.propSpin);
     handleEvents();
   }
   updatePapis(plane);
@@ -374,7 +390,7 @@ requestAnimationFrame(frame);
 // advance(sec) runs the page's own frame logic (keyboard input included) without waiting for
 // requestAnimationFrame, so a background tab can still be tested; it renders once at the end.
 window.ft = {
-  plane, RWY, start, approachInfo, keys, get pilot() { return pilot; }, setTimeScale: (s) => { timeScale = s; },
+  plane, model, RWY, start, approachInfo, keys, get pilot() { return pilot; }, setTimeScale: (s) => { timeScale = s; },
   advance(sec, step = 1 / 60) { for (let t = 0; t < sec; t += step) tick(step); renderer.render(scene, camera); return plane.state(); },
 };
 

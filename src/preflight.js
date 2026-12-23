@@ -58,12 +58,18 @@ const HIDDEN = {   // same facts as prep.js IF (kept local so prep.js stays data
   capLoose: (job) => !!job.plane?.hidden?.capLoose,
   oilLow: (job) => !!job.plane?.hidden?.oilLow,
 };
+// Wording that differs when the little wheel is under the tail (prep.js writes for a nose wheel).
+const TAILWHEEL_WHAT = {
+  towBar: 'Unclip the tow bar from the tailwheel.',
+  tires: 'Look at both mains and the tailwheel.',
+};
 const REACH = 1.15;   // m from an item's spot to work on it
 
 export function startPreflight(job, plane3d, opts = {}) {
   const root = plane3d.root || plane3d;
   const L = layoutFor(plane3d);
-  const items = preflightFor(job).map((i) => ({ ...i, ...ACTIONS[i.id], spot: L.spots[i.id] || new THREE.Vector3(), done: false }));
+  const items = preflightFor(job).map((i) => ({ ...i, ...ACTIONS[i.id], what: (L.tailwheel && TAILWHEEL_WHAT[i.id]) || i.what,
+    spot: L.spots[i.id] || new THREE.Vector3(), done: false }));
   const group = new THREE.Group(); group.name = 'preflight'; root.add(group);
   const props = buildProps(group, L, items);
   const rings = buildRings(group, items);
@@ -130,6 +136,12 @@ export function startPreflight(job, plane3d, opts = {}) {
       if (departed) return departed;
       const doneIds = items.filter((i) => i.done).map((i) => i.id);
       const { effects, events } = preflightResult(job, doneIds);
+      if (L.tailwheel && effects.towBarOn) {   // the bar is on the tailwheel, well clear of the prop: it holds you instead
+        delete effects.towBarOn; effects.towBarTail = true;
+        const i = events.findIndex((e) => e.effect === 'towBarOn');
+        const [bar] = events.splice(i, 1);
+        events.unshift({ ...bar, effect: 'anchored', severity: 'stuck', text: 'The tow bar is still on the tailwheel. It digs in and holds you.' });
+      }
       const skipped = items.filter((i) => !i.done).map((i) => i.id);
       const ties = { tieLeft: 'left', tieRight: 'right', tieTail: 'tail' };
       const loose = skipped.filter((id) => ties[id]).map((id) => ties[id]);
@@ -148,7 +160,21 @@ export function startPreflight(job, plane3d, opts = {}) {
 }
 
 // ---------- where things are on this plane (plane-local, metres) ----------
+// Code-built types carry their own layout (planebuild.js); the GLB high-wing is measured here.
 function layoutFor(plane3d) {
+  const v3 = (a) => new THREE.Vector3(...a), v = (x, z) => new THREE.Vector3(x, 0, z);
+  const given = plane3d.layout;
+  if (given) {
+    const each = (o, f) => Object.fromEntries(Object.entries(o).map(([k, a]) => [k, f(a)]));
+    return {
+      tailwheel: given.tailwheel, body: given.body,
+      spots: each(given.spots, ([x, z]) => v(x, z)),
+      ties: each(given.ties, v3),
+      chocks: given.chocks.map(([x, z]) => new THREE.Vector3(x, 0.07, z)),
+      pitotFlag: v3(given.pitotFlag), gustFlag: v3(given.gustFlag), propHub: v3(given.propHub), chainLow: v3(given.chainLow),
+      tow: { from: v3(given.tow.from), to: v3(given.tow.to) },
+    };
+  }
   const root = plane3d.root || plane3d, parts = plane3d.parts || {};
   let dims = plane3d.dims;
   if (!dims) {   // measure in the root's own frame
@@ -166,11 +192,10 @@ function layoutFor(plane3d) {
   const wingY = ail ? ail.y : dims.y * 0.72;
   const ng = local(parts.noseGear);
   const noseGearZ = ng ? ng.z : nose - 1.3;
-  const propP = local(parts.prop) || new THREE.Vector3(0, dims.y * 0.45, nose - 0.1);
-  const v = (x, z) => new THREE.Vector3(x, 0, z);
+  const prop = local(parts.prop) || new THREE.Vector3(0, dims.y * 0.45, nose - 0.1);
   const tipX = S / 2 - 0.8;
   return {
-    dims, wingZ, wingY, noseGearZ, prop: propP, tipX, tail, nose,
+    tailwheel: false,
     spots: {
       gustLock: v(1.3, wingZ + 0.9), fuelQty: v(1.3, wingZ - 0.6),
       propChain: v(0, nose + 0.9), towBar: v(-1.2, nose + 0.3), oil: v(1.0, nose - 0.6), chocks: v(-0.9, noseGearZ - 0.2),
@@ -183,6 +208,11 @@ function layoutFor(plane3d) {
       { minX: -0.62, maxX: 0.62, minZ: wingZ - 1.6, maxZ: nose - 0.25 },
       { minX: -0.4, maxX: 0.4, minZ: tail + 0.5, maxZ: wingZ - 1.6 },
     ],
+    ties: { tieLeft: v3([tipX, wingY - 0.08, wingZ]), tieRight: v3([-tipX, wingY - 0.08, wingZ]), tieTail: v3([0, 0.95, tail + 0.45]) },
+    chocks: [-0.32, 0.32].map((dz) => v3([0, 0.07, noseGearZ + dz])),
+    pitotFlag: v3([2.9, wingY - 0.35, wingZ + 0.55]), gustFlag: v3([0.66, wingY - 0.55, wingZ + 0.6]),
+    propHub: prop, chainLow: v3([0, 0.35, noseGearZ + 0.1]),
+    tow: { from: v3([0, 0.22, noseGearZ]), to: v3([0, 0.08, noseGearZ + 1.9]) },
   };
 }
 
@@ -198,37 +228,29 @@ function buildProps(group, L, items) {
     const d = b.clone().sub(a), m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 8), mat);
     m.position.copy(a).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); return m;
   };
-  const tie = (id, x, y, z) => {
-    if (!has.has(id)) return;
-    add(id, bar(new THREE.Vector3(x, y, z), new THREE.Vector3(x + 0.05, 0.05, z + 0.15), 0.018, rope));
-    const ring = add(id, new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.02, 6, 12), steel)); ring.position.set(x + 0.05, 0.03, z + 0.15); ring.rotation.x = Math.PI / 2;
-  };
-  tie('tieLeft', L.tipX, L.wingY - 0.08, L.wingZ);
-  tie('tieRight', -L.tipX, L.wingY - 0.08, L.wingZ);
-  tie('tieTail', 0, 0.95, L.tail + 0.45);
-  if (has.has('chocks')) for (const dz of [-0.32, 0.32]) {
-    const c = add('chocks', new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.16), yellow));
-    c.position.set(0, 0.07, L.noseGearZ + dz);
+  for (const [id, top] of Object.entries(L.ties)) {
+    if (!has.has(id)) continue;
+    const peg = new THREE.Vector3(top.x + 0.05, 0.05, top.z + 0.15);
+    add(id, bar(top, peg, 0.018, rope));
+    const ring = add(id, new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.02, 6, 12), steel)); ring.position.set(peg.x, 0.03, peg.z); ring.rotation.x = Math.PI / 2;
   }
+  if (has.has('chocks')) for (const p of L.chocks) add('chocks', new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.16), yellow)).position.copy(p);
   if (has.has('pitot')) {   // red "remove before flight" streamer under the left wing
-    const f = add('pitot', new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.5), new THREE.MeshStandardMaterial({ color: 0xd2241c, side: THREE.DoubleSide })));
-    f.position.set(2.9, L.wingY - 0.35, L.wingZ + 0.55);
+    add('pitot', new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.5), new THREE.MeshStandardMaterial({ color: 0xd2241c, side: THREE.DoubleSide }))).position.copy(L.pitotFlag);
   }
-  if (has.has('gustLock')) {   // red flag in the left cabin window
-    const f = add('gustLock', new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.3), red));
-    f.position.set(0.66, L.wingY - 0.55, L.wingZ + 0.6);
-  }
-  if (has.has('propChain')) {   // chain from the prop hub down around the nose gear
-    const a = L.prop.clone(), b = new THREE.Vector3(0, 0.35, L.noseGearZ + 0.1), n = 9;
+  if (has.has('gustLock')) add('gustLock', new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.12, 0.3), red)).position.copy(L.gustFlag);   // red flag at the left seat
+  if (has.has('propChain')) {   // chain from the prop hub down around a gear leg
+    const a = L.propHub, b = L.chainLow, n = 9;
     for (let i = 0; i <= n; i++) {
       const link = add('propChain', new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.014, 5, 10), steel));
       link.position.lerpVectors(a, b, i / n); link.rotation.set(i % 2 ? Math.PI / 2 : 0, 0.4, 0);
     }
     const lock = add('propChain', new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.09, 0.04), yellow)); lock.position.copy(b).add(new THREE.Vector3(0, -0.08, 0));
   }
-  if (has.has('towBar')) {   // tow bar on the nose wheel, lying forward under the prop
-    add('towBar', bar(new THREE.Vector3(0, 0.22, L.noseGearZ), new THREE.Vector3(0, 0.08, L.noseGearZ + 1.9), 0.025, yellow));
-    add('towBar', bar(new THREE.Vector3(-0.25, 0.08, L.noseGearZ + 1.9), new THREE.Vector3(0.25, 0.08, L.noseGearZ + 1.9), 0.02, yellow));
+  if (has.has('towBar')) {   // tow bar on the steering wheel, lying away from the plane
+    const { from, to } = L.tow, side = new THREE.Vector3(0.25, 0, 0);
+    add('towBar', bar(from, to, 0.025, yellow));
+    add('towBar', bar(to.clone().sub(side), to.clone().add(side), 0.02, yellow));
   }
   return out;
 }
