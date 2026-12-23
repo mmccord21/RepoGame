@@ -78,7 +78,7 @@ function makeWalls(b, w, d, rnd) {
   // What shows in a window after dark.
   const glow = () => {
     const r = rnd();
-    if (r < 0.4) { const k = 1.0 + rnd() * 0.8; return [k, k * 0.55, k * 0.2, 0]; }
+    if (r < 0.4) { const k = 0.7 + rnd() * 0.55; return [k, k * 0.55, k * 0.2, 0]; }
     if (r < 0.49) return [0.3, 0.5, 1.15, 0.6 + rnd() * 0.4];
     return [0, 0, 0, 0];
   };
