@@ -37,6 +37,11 @@ const KIND_INFO = {
 // Which blocks (i = x index, j = z index) hold businesses (2 per block). Block (0,0) is the impound.
 const COMMERCIAL = [[2, 0], [4, 1], [1, 2], [3, 2], [5, 3], [2, 4], [4, 5]];
 
+// Residential blocks drawn with the detailed houses (scenery/, via sites/scenery.js) instead of the
+// plain instanced boxes below. The showcase: both sides of 2nd Ave near the yard.
+const RESTYLED_BLOCKS = new Set(['1,0', '1,1', '2,1']);
+const RESTYLED_SETBACK = 9;   // m from the property line to the front wall (the old houses use 16)
+
 const HOUSE_COLORS = [0xe8dcc0, 0xb7c9d6, 0xd6b7a0, 0xc2d1a8, 0xf0e6d2, 0xa8b5c2, 0xd9c27a, 0xc79a8a, 0x9bb0a0];
 const ROOF_COLORS = [0x5a3d32, 0x3e4249, 0x6a3434, 0x55524a, 0x344050, 0x6b6660];
 
@@ -136,7 +141,7 @@ export function buildWorld(scene, rng) {
   }
 
   // ---------- Instanced helpers for houses / trees ----------
-  const houseBodies = [], roofs = [], windows = [], trees = [];
+  const houseBodies = [], roofs = [], windows = [], trees = [], houseLots = [];
   const wallLamps = [];   // porch/facade lantern mounts: {x, y, z, rot} (lantern faces +Z at rot 0)
 
   // Unit gable-roof prism: ridge along x, base at y=0, apex y=1, z in [-0.5,0.5]
@@ -163,15 +168,21 @@ export function buildWorld(scene, rng) {
         const lx0 = bx0 + k * 17.5;
         const lot = { minX: lx0, maxX: lx0 + 17.5, minZ: Math.min(zmid, frontZ), maxZ: Math.max(zmid, frontZ) };
         const hw = R(9, 11), hd = R(9, 10.5), hh = R(3.6, 5.2);
-        const hx = lx0 + 1.5 + hw / 2, hz = frontZ - s * (16 + hd / 2);
-        houseBodies.push({ x: hx, z: hz, w: hw, d: hd, h: hh, color: pick(HOUSE_COLORS) });
-        roofs.push({ x: hx, z: hz, y: hh, w: hw + 0.6, d: hd + 0.8, h: R(2, 3), color: pick(ROOF_COLORS) });
-        // front windows (two) + door
-        const fz = hz + s * (hd / 2 + 0.03);
-        windows.push({ x: hx - hw * 0.28, z: fz, y: hh * 0.55, w: 1.6, h: 1.1, s });
-        windows.push({ x: hx + hw * 0.28, z: fz, y: hh * 0.55, w: 1.6, h: 1.1, s });
+        const restyled = RESTYLED_BLOCKS.has(`${i},${j}`);
+        const hx = lx0 + 1.5 + hw / 2, hz = frontZ - s * ((restyled ? RESTYLED_SETBACK : 16) + hd / 2);
+        // drawn the same way for both styles, so the random layout of the rest of town doesn't shift
+        const body = { x: hx, z: hz, w: hw, d: hd, h: hh, color: pick(HOUSE_COLORS) };
+        const roof = { x: hx, z: hz, y: hh, w: hw + 0.6, d: hd + 0.8, h: R(2, 3), color: pick(ROOF_COLORS) };
+        if (!restyled) {
+          houseBodies.push(body);
+          roofs.push(roof);
+          // front windows (two) + door
+          const fz = hz + s * (hd / 2 + 0.03);
+          windows.push({ x: hx - hw * 0.28, z: fz, y: hh * 0.55, w: 1.6, h: 1.1, s });
+          windows.push({ x: hx + hw * 0.28, z: fz, y: hh * 0.55, w: 1.6, h: 1.1, s });
+        }
         collide(hx - hw / 2, hx + hw / 2, hz - hd / 2, hz + hd / 2);
-        wallLamps.push({ x: hx + 1.1, y: 1.9, z: hz + s * (hd / 2), rot: s > 0 ? 0 : Math.PI });
+        if (!restyled) wallLamps.push({ x: hx + 1.1, y: 1.9, z: hz + s * (hd / 2), rot: s > 0 ? 0 : Math.PI });
         // driveway
         const dw = new THREE.Mesh(new THREE.PlaneGeometry(4, 15), driveMat);
         dw.rotation.x = -Math.PI / 2; dw.position.set(lx0 + 14.5, 0.05, frontZ - s * 8); dw.receiveShadow = true;
@@ -179,10 +190,11 @@ export function buildWorld(scene, rng) {
         // front walk
         addBox(1.4, 0.06, 15, hx, 0.05, frontZ - s * 8, walkMat, { cast: false });
         // trees
-        if (rng() < 0.55) { const tx = lx0 + 2.5, tz = frontZ - s * R(6, 9); trees.push({ x: tx, z: tz, s: R(0.8, 1.3) }); collide(tx - 0.5, tx + 0.5, tz - 0.5, tz + 0.5); }
+        if (rng() < 0.55) { const back = R(6, 9), tx = lx0 + 2.5, tz = frontZ - s * (restyled ? back / 2 : back); trees.push({ x: tx, z: tz, s: R(0.8, 1.3), small: restyled }); collide(tx - 0.5, tx + 0.5, tz - 0.5, tz + 0.5); }
         if (rng() < 0.6) { const tx = lx0 + R(3, 14), tz = zmid + s * R(2, 6), ts = R(0.9, 1.5); if (k % 2 === 0) trees.push({ x: tx, z: tz, s: ts }); } // same RNG use as before → same town layout
         const num = (i + 1) * 100 + k * 2 + (s > 0 ? 0 : 1);
         const street = EW_NAMES[roadIdx];
+        if (restyled) houseLots.push({ placeId: `p${pid}`, block: `${i},${j}`, k, s, lx0, frontZ, hx, hz, w: hw, d: hd, number: String(num) });
         places.push({
           id: `p${pid++}`, name: `${num} ${street}`, kind: 'home', address: `${num} ${street}`, lot,
           door: { x: hx, z: frontZ - s * 1 },
@@ -504,7 +516,7 @@ export function buildWorld(scene, rng) {
   }
 
   return {
-    half, places, roads, colliders, spawn, edge, B2, roadC,
+    half, places, roads, colliders, spawn, edge, B2, roadC, houseLots,
     get night() { return nightAmt; },
     wallLamps, sun,
     treeSpots: trees, treeMeshes: [trunkMesh, leafMesh],

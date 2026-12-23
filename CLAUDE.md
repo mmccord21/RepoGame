@@ -44,6 +44,8 @@ Asset pipeline: `node scripts/build-plane.mjs assets/plane/cessna172.glb public/
 
 **Planes (Phase C):** `sites/planerepo.js` runs a whole plane case across the airstrip and the flight school field (tracker → prep → pre-flight → flight → settlement). It builds on `flight.js` (arcade flight model; `flightpilot.js` is a scripted pilot), `planeride.js` (the `'plane'` ride mode shared with the flight school), `tracker.js` / `trackerui.js` (flight history and predictions), `preflight.js`, and `planemodel.js` / `airstripmodels.js` (art).
 
+**Scenery:** residential blocks listed in `RESTYLED_BLOCKS` (`world.js`) get detailed houses instead of the instanced boxes; `sites/scenery.js` builds them from `src/scenery/` (`kit.js` geometry builder and canvas textures, `houses.js`, `yard.js`, `street.js`), one mesh per material per block so they frustum-cull. It also drives `sound.js` (WebAudio, no audio files). `trees.js` draws full trees only within the preset's `treeDist` and photographed cards beyond it.
+
 **Playtesting:** on the dev server the phone's ⚙ tab has shortcuts (`sites/playtest.js`): money, unlocks, ring a car/boat/plane file, move the truck to a site. They are left out of production builds.
 
 **Persistence:** career save in `localStorage` key `repogame.save.v1` (`state.js`; `loadState` merges over `newState()`, so new fields need a default there). Graphics settings saved separately by `quality.js`.

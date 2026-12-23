@@ -4,19 +4,19 @@ const KEY = 'repogame.gfx.v1';
 export const PRESETS = {
   low: {
     label: 'Low', pixelRatio: 0.75, shadows: false, shadowSize: 1024, shadowEvery: 4, bloom: false,
-    peopleDist: 50, parked: 40, traffic: 4, viewDist: 300, lanterns: false, farTrees: false,
+    peopleDist: 50, parked: 40, traffic: 4, viewDist: 300, treeDist: 30, lanterns: false, farTrees: false,
   },
   medium: {
     label: 'Medium', pixelRatio: 1, shadows: true, shadowSize: 1024, shadowEvery: 3, bloom: true,
-    peopleDist: 70, parked: 60, traffic: 8, viewDist: 420, lanterns: true, farTrees: true,
+    peopleDist: 70, parked: 60, traffic: 8, viewDist: 420, treeDist: 50, lanterns: true, farTrees: true,
   },
   high: {
     label: 'High', pixelRatio: 1.25, shadows: true, shadowSize: 2048, shadowEvery: 2, bloom: true,
-    peopleDist: 90, parked: 85, traffic: 12, viewDist: 520, lanterns: true, farTrees: true,
+    peopleDist: 90, parked: 85, traffic: 12, viewDist: 520, treeDist: 70, lanterns: true, farTrees: true,
   },
   ultra: {
     label: 'Ultra', pixelRatio: 2, shadows: true, shadowSize: 4096, shadowEvery: 1, bloom: true,
-    peopleDist: 140, parked: 85, traffic: 16, viewDist: 600, lanterns: true, farTrees: true,
+    peopleDist: 140, parked: 85, traffic: 16, viewDist: 600, treeDist: 120, lanterns: true, farTrees: true,
   },
 };
 
