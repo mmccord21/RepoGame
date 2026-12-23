@@ -46,7 +46,7 @@ const money = (n) => `$${Math.round(n).toLocaleString()}`;
 const TRUCK_SHUTTLE = 85;                      // a driver brings your truck to the delivery field
 const RAMP_FINE = 1500;
 const PROP_OVERHAUL = 3500;
-const LOW_FUEL_GAL = 1.0;                     // a direct hop to Westfield burns about 1.5 (fuelScale 6)
+const LOW_FUEL_GAL = 0.8;                     // taxi + a direct hop to Westfield burns about 1.1 (fuelScale 6)
 const AVGAS = 6.3;                            // $/gal at the Cedar Valley self-serve pump
 const LAND_HDG = WESTFIELD.RWY_HDG;            // land toward -X on Westfield's runway 27
 const WEST_NUMBERS = { x: WESTFIELD.RWY.x + WESTFIELD.RWY.length / 2, z: WESTFIELD.RWY.z };
