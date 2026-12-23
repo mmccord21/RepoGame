@@ -38,6 +38,7 @@
 //   waypoint()                    { x, z, name } to override the GPS marker, or null
 //   chasing()                     true while police (or similar) are on the way or on you
 //   beforeKnock(job)              before a door knock; may return a function to run after it
+//   guards(job, place)            true if whoever answers there won't give it up just for the asking
 //   onJobEnd(success)             the case file is closing (you're already back in the truck)
 //   dropCase()                    the case was pulled: remove the asset from the world
 //   objective(job)                HTML for the HUD objective panel while this site owns the case (first non-null wins)
