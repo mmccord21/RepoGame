@@ -267,7 +267,7 @@ export const isLit = (x, z) => lightLevel(x, z) > 0.28;
 
 // ---------------- Truck lamps and the flashlight ----------------
 let torch = true;
-const dark = () => { const h = G.state?.hours ?? 12; return h < 6.5 || h >= 19; };
+export const dark = () => { const h = G.state?.hours ?? 12; return h < 6.5 || h >= 19; };
 // Headlights are on while you're at the wheel; you kill them when you get out.
 export const truckLightsOn = () => dark() && G.mode === 'truck';
 export const flashlightOn = () => torch && dark() && G.mode === 'foot';
@@ -483,7 +483,10 @@ function updateContacts() {
     blobShade.array[n * 2] = strength; blobShade.array[n * 2 + 1] = core;
     n++;
   };
-  const car = (c, x = c.x, z = c.z, rot = c.rot) => add(x, z, rot, c.width * 1.45, c.length * 1.18, { strength: 0.7, core: 0.55 });
+  const car = (c, x = c.x, z = c.z, rot = c.rot) => {
+    if ((c.v ?? c).mesh?.visible === false) return;            // hidden (a door scene), so no shadow either
+    add(x, z, rot, c.width * 1.45, c.length * 1.18, { strength: 0.7, core: 0.55 });
+  };
   for (const c of G.parked) car(c);
   for (const c of G.traffic) car(c, c.v.x, c.v.z, c.v.rot);
   if (G.target && G.target.mesh?.visible) car(G.target);
@@ -498,7 +501,7 @@ function updateContacts() {
   };
   for (const p of G.people) if (Math.abs(p.x - cam.x) < 70 && Math.abs(p.z - cam.z) < 70) person(p.mesh);
   person(G.owner?.mesh);
-  if (G.mode === 'foot' && G.walker) add(G.walker.x, G.walker.z, 0, 1.15, 1.15, { y: Math.max(G.walker.y, groundHeight(G.walker.x, G.walker.z)) + 0.02, strength: 0.6, core: 0.1 });
+  if (G.mode === 'foot' && G.walker && G.walker.mesh?.visible !== false) add(G.walker.x, G.walker.z, 0, 1.15, 1.15, { y: Math.max(G.walker.y, groundHeight(G.walker.x, G.walker.z)) + 0.02, strength: 0.6, core: 0.1 });
   for (const fn of shadowSources) fn(add);
   blobs.count = n;
   blobs.instanceMatrix.needsUpdate = true;
@@ -649,7 +652,7 @@ function movingLights(t, night) {
   if (P) lamp(P.x, 2.4, P.z, 24, beat ? 0x2a50ff : 0xff2a20, 3.2);
   if (!night) return;
   const truck = G.truck;
-  if (truck) {
+  if (truck && truck.mesh?.visible !== false) {
     if (G.hook.active || G.state.job?.hooked) {
       lamp(truck.x, 2.8, truck.z, 16, 0xffa018, Math.floor(t * 5) % 2 ? 2.6 : 0.5);
     }
@@ -664,6 +667,13 @@ function movingLights(t, night) {
     if (used >= DYN || Math.hypot(c.x - F.x, c.z - F.z) > 110) break;
     headlamps(c);
   }
+}
+
+// A door scene hides things while the game loop is paused: redo what follows them.
+export function restageNightLights() {
+  if (!built) return;
+  if (blobs.visible) updateContacts();
+  if (usingLightMap()) { movingLights(clock, dark()); uniforms.uNlParams.value[1] = used; }
 }
 
 // ============================================================================================

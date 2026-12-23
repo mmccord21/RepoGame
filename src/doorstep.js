@@ -5,6 +5,8 @@
 import * as THREE from 'three';
 import { G } from './game.js';
 import { makeCharacter, makePlayerCharacter, makeBigRick, peopleReady } from './people.js';
+import { updateTruckLights } from './player.js';
+import { dark, restageNightLights } from './nightlights.js';
 
 const FOV = 40;
 const smooth = (k) => { const x = Math.max(0, Math.min(1, k)); return x * x * (3 - 2 * x); };
@@ -261,6 +263,8 @@ export function openDoor(place, cast, onReady) {
     you.mixer.update(dt);
     person.mixer.update(dt);
     G.shot(G.camera);
+    updateTruckLights(dark());        // headlights and shadows leave with the truck
+    restageNightLights();
 
     // Done talking: nothing left on screen for a moment.
     if (S.ready && !hasCards()) {

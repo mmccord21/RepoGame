@@ -51,11 +51,11 @@ function throwLight(kind, color, intensity, angle, penumbra, distance, decay) {
   if (spot.map !== map) spot.map = map;
 }
 export function updateTruckLights(night) {
-  const truck = G.truck, driving = night && G.mode === 'truck';
+  const truck = G.truck, driving = night && G.mode === 'truck' && !G.shot;   // G.shot: you're at somebody's door
   for (const m of truckMesh.userData.headlights || []) m.material.emissiveIntensity = driving ? 2.6 : 0;
   for (const m of truckMesh.userData.taillights || []) m.material.emissiveIntensity = night ? (driving ? 1.2 : 0.45) : 0;
   beams.visible = torchBeam.visible = false;
-  if (flashlightOn()) {
+  if (flashlightOn() && !G.shot) {
     const W = G.walker, fx = Math.sin(W.rot), fz = Math.cos(W.rot);
     throwLight('torch', 0xeaf2ff, 170, 0.45, 0.4, 36, 1.3);
     spot.position.set(W.x + fx * 0.35, W.y + 1.3, W.z + fz * 0.35);
