@@ -170,7 +170,7 @@ function buildField() {
   }
   // The distant hills on the west side would sit on the field: take those out.
   for (const o of [...scene.children]) {
-    if (o.isMesh && o.geometry?.type === 'ConeGeometry' && o.position.x < -300 && Math.abs(o.position.z) < 320) scene.remove(o);
+    if (o.userData.hill && o.position.x < -300 && Math.abs(o.position.z) < 320) scene.remove(o);
   }
 
   // Ground: the town's grass ends ~583 m out; carry it under the whole runway and pattern.

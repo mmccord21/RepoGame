@@ -146,10 +146,9 @@ function build() {
   }
   // The distant hills ring the town; push any that would sit on the field further out.
   scene.children.forEach((o) => {
-    const p = o.geometry?.parameters;
-    if (!o.isMesh || o.geometry.type !== 'ConeGeometry' || p.radialSegments !== 7) return;
+    if (!o.userData.hill) return;
     const dir = new THREE.Vector2(o.position.x, o.position.z).normalize();
-    for (let k = 0; k < 60 && hitsField(o.position.x, o.position.z, p.radius); k++) {
+    for (let k = 0; k < 60 && hitsField(o); k++) {
       o.position.x += dir.x * 25; o.position.z += dir.y * 25;
     }
   });
@@ -283,11 +282,11 @@ function build() {
   field = { runway, taxi, tRow, shop, fbo, windsock, beacon, places, statics };
 }
 
-// Does a hill of radius r at (x, z) overlap the airfield (runway included)?
-function hitsField(x, z, r) {
-  const minX = 270, maxX = RWY.x + RWY.length / 2 + 60, minZ = RWY.z - 60, maxZ = 40;
-  const dx = Math.max(minX - x, 0, x - maxX), dz = Math.max(minZ - z, 0, z - maxZ);
-  return Math.hypot(dx, dz) < r + 10;
+// Does this hill overlap the airfield (runway included)?
+function hitsField(hill) {
+  const minX = 260, maxX = RWY.x + RWY.length / 2 + 70, minZ = RWY.z - 70, maxZ = 50;
+  const b = new THREE.Box3().setFromObject(hill);
+  return b.max.x > minX && b.min.x < maxX && b.max.z > minZ && b.min.z < maxZ;
 }
 
 function boxToWorld(obj, c) {

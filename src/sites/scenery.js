@@ -1,6 +1,6 @@
 // Not a place you work: it draws the town. world.js lays out lots, colliders and places; this builds
 // the houses and yards, the storefronts and parking lots, Big Rick's yard and the street furniture
-// (src/scenery/), and runs the ambient sound and the birds.
+// (src/scenery/), and runs the birds.
 import { G, mulberry32 } from '../game.js';
 import { makeMaterials, Builder } from '../scenery/kit.js';
 import { SignAtlas, label } from '../scenery/signs.js';
@@ -10,7 +10,6 @@ import { buildShop, FRONT } from '../scenery/shops.js';
 import { buildImpound } from '../scenery/impound.js';
 import { makeBirds } from '../scenery/birds.js';
 import * as Street from '../scenery/street.js';
-import * as Sound from '../sound.js';
 
 const RW = 14, BLOCK = 70, PITCH = 84;
 let mats = null, lods = [], birds = null;
@@ -226,17 +225,5 @@ export const scenery = {
     const night = followNight();
     mats.uniforms.uTime.value = t;
     birds.update(dt, t, G.focus, night);
-    const W = G.walker;
-    Sound.update(dt, {
-      night,
-      engine: G.mode === 'truck' && !G.hook.active,
-      speed: G.truck.speed,
-      walking: G.mode === 'foot' && W ? Math.abs(W.speed) : 0,
-    });
   },
-
-  settingsHtml() {
-    return `<div class="card"><h3>Sound</h3><button data-act="sound" class="${Sound.isOn() ? '' : 'ghost'}">Sound ${Sound.isOn() ? 'on ✓' : 'off'}</button></div>`;
-  },
-  phoneAction(act) { if (act === 'sound') Sound.toggle(); },
 };

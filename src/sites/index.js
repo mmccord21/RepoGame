@@ -55,6 +55,6 @@ import { playtest } from './playtest.js';
 import { scenery } from './scenery.js';
 
 // planerepo is not a place: it runs a plane case across the airstrip and the flight school field.
-// scenery isn't either: it draws the town's buildings and streets and runs the ambient sound.
+// scenery isn't either: it draws the town's buildings and streets.
 export const SITES = [lake, town, airstrip, flightschool, planerepo, scenery];
 if (import.meta.env?.DEV) SITES.push(playtest);   // phone ⚙ shortcuts while developing
