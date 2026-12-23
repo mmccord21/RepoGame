@@ -1,6 +1,7 @@
 // Sanity check for plane case data (Phase C, Wave 1). Rolls plane files and prints them.
 // Run: node tools/plane-cases.mjs [count] [seed]
-import { makeCallJob, makePlaneCall, openingLines, negotiate, canFlyPlanes } from '../src/calls.js';
+import { makeCallJob, makePlaneCall, openingLines, negotiate, canFlyPlanes, canTakeCheckride } from '../src/calls.js';
+import { generatePlane, whereIs, disturbVisit, scorePrediction, mulberry32 } from '../src/tracker.js';
 import { generateJob, generateBoatJob, payoutFor, PLANE_TYPES, knock } from '../src/jobs.js';
 import { rollCase, prepPlan, PROBLEMS, kitInfo, twistChoices, resolveOption, preflightFor, preflightResult,
   tripEstimate, chargeTravel, settleExpenses, costTotal, applyPrep, ensureKit } from '../src/prep.js';
@@ -89,5 +90,60 @@ for (let i = 0; i < 200; i++) {
 let planes = 0;
 for (let i = 0; i < 200; i++) if (makeCallJob(world, rng, state).kind === 'plane') planes++;
 console.log(`\nlicensed: ${planes}/200 calls were planes`);
+// The checkride gate: your own truck and enough of a name.
+check(!canTakeCheckride({ upgrades: {}, rep: 100 }), 'checkride without your own truck');
+check(!canTakeCheckride({ upgrades: { ownTruck: true }, rep: 24 }), 'checkride under the rep gate');
+check(canTakeCheckride({ upgrades: { ownTruck: true }, rep: 25 }), 'checkride should be open at 25 rep with a truck');
+
+// What one wrong call away from Cedar Valley costs against the fee.
+const shares = [];
+for (let i = 0; i < 500; i++) {
+  const c = makePlaneCall(world, rng, state);
+  shares.push((c.trip.airfare + c.trip.rentalPerDay + c.trip.hotelPerNight) / c.fee);
+}
+shares.sort((a, b) => a - b);
+console.log(`one charter trip vs fee: median ${Math.round(shares[250] * 100)}%, 10th–90th ${Math.round(shares[50] * 100)}–${Math.round(shares[450] * 100)}%`);
+
+// ---- The hunt: the plane lives elsewhere and only comes through Cedar Valley on two days ----
+const HOME = 'QCVA', HUNTS = 3000;
+const at = (p, t) => { const w = whereIs(p, 0, t); return w.state === 'ground' && w.field === HOME; };
+const overlaps = (p) => p.legs.some((l, k) => k && l.dep < p.legs[k - 1].arr - 1e-6);
+let onField = 0, hoursSeen = 0;
+for (let i = 0; i < HUNTS; i++) {
+  const r = mulberry32(i * 7919 + 1), tier = 1 + (i % 3), deadline = tier >= 3 ? 5 : 4, now = 6 + (i % 17);
+  const p = generatePlane(r, { visit: HOME, alternate: tier >= 2, tracking: tier >= 2 ? 'partial' : undefined,
+    abroad: i % 5 === 0, nowHour: now, todayDate: new Date(2026, 11, 16 + (i % 30)) });
+  const arrivalsBefore = (end) => p.legs.filter((l) => l.to === HOME && l.arr > now && l.arr < end);
+  check(p.home !== HOME && !at(p, now), `hunt ${i}: on the field when the case opens`);
+  check(!overlaps(p), `hunt ${i}: overlapping legs`);
+  const arrivals = arrivalsBefore((deadline + 1) * 24);
+  check(arrivals.length >= 2, `hunt ${i}: fewer than two visits before the deadline`);
+  check(arrivalsBefore(3 * 24).length >= 1, `hunt ${i}: a rush file would have no visit`);
+  for (const a of arrivals) {
+    const stay = p.legs.find((l) => l.from === HOME && l.dep > a.arr).dep - a.arr;
+    check(stay >= 4 && stay <= 16, `hunt ${i}: visit lasts ${stay.toFixed(1)} h`);
+    const day = Math.floor(a.arr / 24), from = Math.floor(a.arr - day * 24);
+    check(scorePrediction(p, { field: HOME, day, from, to: Math.min(24, from + 4) }).caught, `hunt ${i}: the right window misses`);
+  }
+  for (const slot of [0, 1]) {
+    const seen = p.legs.filter((l) => l.to === HOME && l.slot === slot && !l.blocked && l.arr <= now && l.dep >= -720);
+    check(seen.length >= 2, `hunt ${i}: history shows visit ${slot} ${seen.length} time(s)`);
+  }
+  for (let t = now; t < (deadline + 1) * 24; t++) { hoursSeen++; if (at(p, t)) onField++; }
+
+  // Spooked: tonight's-only, then cancelled; caught on the field: gone within the hour.
+  check(disturbVisit(p, HOME, now, r) === 'moved', `hunt ${i}: first scare should move the visit`);
+  const inn = p.legs.find((l) => l.to === HOME && l.dep > now), out = p.legs.find((l) => l.from === HOME && l.dep >= inn.arr);
+  check(inn.arr % 24 >= 21 && out.dep % 24 < 7, `hunt ${i}: moved visit is not a night one`);
+  check(!overlaps(p), `hunt ${i}: overlapping legs after a move`);
+  check(disturbVisit(p, HOME, now, r) === 'cancelled', `hunt ${i}: second scare should cancel`);
+  const next = p.legs.find((l) => l.to === HOME && l.dep > now);
+  if (next) {
+    check(disturbVisit(p, HOME, next.arr + 0.2, r) === 'leaving', `hunt ${i}: on the field, they should come for it`);
+    check(!at(p, next.arr + 1.2), `hunt ${i}: still there an hour after the tip-off`);
+  }
+}
+console.log(`hunt: ${HUNTS} routines; the plane is on the field ${Math.round((onField / hoursSeen) * 100)}% of a file's hours`);
+
 console.log(fails ? `\n${fails} FAILURES` : '\nall checks passed');
 process.exit(fails ? 1 : 0);

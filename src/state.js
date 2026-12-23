@@ -23,7 +23,10 @@ export const UPGRADES = [
     desc: 'More power. Outrun trouble while towing.' },
 ];
 
-export const FUTURE = [];   // locked "coming soon" cards for the Shop tab
+// Goals shown locked on the Shop tab until done(state) says otherwise.
+export const FUTURE = [
+  { name: 'Pilot certificate', desc: 'Unlocks plane files. Take the checkride at Westfield Flight School ($3,000). Needs your own truck.', rep: 25, done: (s) => !!s.licenses?.pilot },
+];
 
 export function newState() {
   return {

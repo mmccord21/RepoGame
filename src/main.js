@@ -16,7 +16,7 @@ import { G, keys, rng, mulberry32, fmtHour, absHours, piloting, chasing, populat
 import { scene, camera, renderer, composer, bloom, gfx, applyQuality, updateLighting, render } from './render.js';
 import { buildTruck, initPlayer, updatePlayer, updateTruckLights, toggleOnFoot, truckPrompt as backInTruckPrompt, cycleCamera, updateCamera, updateMarkers } from './player.js';
 import { refreshPeople, animatePeople } from './crowd.js';
-import { startJob, ensureOffers, callSpecialist, closeBooks, checkDeadline, updateCompany, pullCase, doorPrompt } from './casework.js';
+import { startJob, ensureOffers, callSpecialist, closeBooks, checkDeadline, updateCompany, pullCase, doorPrompt, passTime } from './casework.js';
 import { toggleMap, updateCalls, answerCall, declineCall, callAction, openCall, debugRing } from './callflow.js';
 import { SITES } from './sites/index.js';
 import * as Town from './sites/town.js';
@@ -145,12 +145,9 @@ UI.initUI(G, {
     else if (act === 'wait') {
       if (chasing() || G.hook.blown) { UI.toast("Can't sit around now — the cops are coming!", 'bad'); return; }
       const target = Number(arg);
-      // negative arg = wait that many hours; otherwise wait until that clock hour
-      let h = target < 0 ? s.hours - target : target;
-      if (target >= 0 && h <= s.hours) s.day++;
-      if (h >= 24) { h -= 24; s.day++; }
-      s.hours = h;
-      UI.toast(`Waited until ${fmtHour(h)}.`);
+      // negative arg = wait that many hours; otherwise wait until that clock hour (tomorrow if it has passed)
+      passTime(target < 0 ? -target : ((target - s.hours + 24) % 24) || 24);
+      UI.toast(`Waited until ${fmtHour(s.hours)}.`);
       saveState(s);
     }
     else if (act === 'tab') { UI.setPhoneTab(arg); }
