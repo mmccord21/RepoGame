@@ -38,6 +38,16 @@ The long recordings are cut short (whole Ogg pages, not re-encoded); Freesound f
 
 | Files | Recording | By | Source |
 |---|---|---|---|
+| `truck_idle` | diesel truck idling outside | ibirdfilm | https://freesound.org/people/ibirdfilm/sounds/128160/ |
+| `truck_drive` | diesel engine idle and gas | Iridiuss | https://freesound.org/people/Iridiuss/sounds/399773/ |
+| `brake` | tyres squeaking | RutgerMuller | https://freesound.org/people/RutgerMuller/sounds/104026/ |
+| `truck_door` | car door open and close | DCPoke | https://freesound.org/people/DCPoke/sounds/387982/ |
+| `winch` | electric motor | kentspublicdomain | https://freesound.org/people/kentspublicdomain/sounds/476943/ |
+| `chain` | metal chain | sethlind | https://freesound.org/people/sethlind/sounds/332838/ |
+| `birds` | dawn chorus | squashy555 | https://freesound.org/people/squashy555/sounds/269244/ |
+| `crickets` | late summer night | Sclolex | https://freesound.org/people/Sclolex/sounds/210540/ |
+| `water` | water against a boat launch dock | richardemoore | https://freesound.org/people/richardemoore/sounds/260263/ |
+| `phone_ring` | 1960s office phone | knufds | https://freesound.org/people/knufds/sounds/345805/ |
 | `knock` | knocks on wood | sukondi | https://freesound.org/people/sukondi/sounds/553297/ |
 | `siren` | police siren loop | vlammenos | https://freesound.org/people/vlammenos/sounds/52906/ |
 | `owner_shout_m` | "ayy" | Sadiquecat | https://freesound.org/people/Sadiquecat/sounds/802501/ |

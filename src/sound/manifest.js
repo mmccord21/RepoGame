@@ -18,12 +18,12 @@ const n = (stem, count, ext = 'ogg') => Array.from({ length: count }, (_, i) => 
 
 export const SOUNDS = {
   // ---- truck ----
-  truckIdle: { files: ['truck_idle.ogg'], loop: true, xfade: 0.3, gain: 0.55 },
-  truckDrive: { files: ['truck_drive.ogg'], loop: true, xfade: 0.3, gain: 0.5 },
-  brake: { files: ['brake.ogg'], gain: 0.5, gap: 0.8 },
-  truckDoor: { files: ['truck_door.ogg'], gain: 0.8, gap: 0.3 },
-  winch: { files: ['winch.ogg'], loop: true, xfade: 0.25, gain: 0.6 },
-  chain: { files: n('chain', 3), gain: 0.55, gap: 0.2 },
+  truckIdle: { files: ['truck_idle.ogg'], from: 4, to: 20, loop: true, xfade: 0.3, gain: 5 },          // a quiet recording
+  truckDrive: { files: ['truck_drive.ogg'], from: 0.6, to: 4.8, loop: true, xfade: 0.3, gain: 0.8 },
+  brake: { files: ['brake.ogg'], from: 0.05, to: 1.5, fadeOut: 0.3, gain: 0.5, gap: 0.8 },
+  truckDoor: { files: ['truck_door.ogg'], from: 3.05, to: 3.8, fadeOut: 0.15, gain: 0.8, gap: 0.3 },   // the shut
+  winch: { files: ['winch.ogg'], from: 0.5, to: 4, loop: true, xfade: 0.25, gain: 0.35 },
+  chain: { files: ['chain.ogg'], slices: [[0, 1], [2.45, 3.6], [4, 4.8], [6, 6.6], [7, 8.3]], fadeOut: 0.15, gain: 0.5, gap: 0.2 },
   hookClunk: { files: ['hook_clunk.ogg'], gain: 0.8, gap: 0.5 },
 
   // ---- on foot and at the door ----
@@ -39,9 +39,9 @@ export const SOUNDS = {
   siren: { files: ['siren.ogg'], loop: true, xfade: 0.2, gain: 0.5 },
 
   // ---- outdoors ----
-  birds: { files: ['birds.ogg'], loop: true, xfade: 2, gain: 0.4, bus: 'ambient' },
-  crickets: { files: ['crickets.ogg'], loop: true, xfade: 2, gain: 0.35, bus: 'ambient' },
-  water: { files: ['water.ogg'], loop: true, xfade: 1.5, gain: 0.5, bus: 'ambient' },
+  birds: { files: ['birds.ogg'], from: 2, to: 40, loop: true, xfade: 2, gain: 3.5, bus: 'ambient' },
+  crickets: { files: ['crickets.ogg'], loop: true, xfade: 2, gain: 0.5, bus: 'ambient' },
+  water: { files: ['water.ogg'], to: 30, loop: true, xfade: 1.5, gain: 1.1, bus: 'ambient' },
 
   // ---- boat and plane ----
   boatMotor: { files: ['boat_motor.ogg'], from: 6, to: 22, loop: true, xfade: 0.3, gain: 0.45 },
@@ -50,6 +50,6 @@ export const SOUNDS = {
   stallHorn: { files: ['stall_horn.ogg'], from: 1.4, to: 3.15, loop: true, xfade: 0.05, gain: 1 },
 
   // ---- phone and interface ----
-  phoneRing: { files: ['phone_ring.ogg'], loop: true, gain: 0.5, bus: 'ui' },
+  phoneRing: { files: ['phone_ring.ogg'], from: 0.4, loop: true, gain: 1.8, bus: 'ui' },      // the file's own tail is the gap
   tap: { files: ['tap.wav'], gain: 0.35, bus: 'ui', gap: 0.06 },
 };
