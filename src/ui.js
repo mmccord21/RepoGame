@@ -1,10 +1,10 @@
 // HUD, phone, minimap and full-screen map. All DOM/canvas; reads from the shared game object G.
 
 import { CLIENTS, fmtHour, payoutFor } from './jobs.js';
-import { money, pctStr, riskWords } from './calls.js';
+import { money, pctStr, riskWords, canFlyPlanes } from './calls.js';
 import { UPGRADES, FUTURE, rankFor } from './state.js';
 import { PRESETS } from './quality.js';
-import { KIT, PROBLEMS, kitSlots, prepPlan, costTotal, caseFuel } from './prep.js';
+import { KIT, PLANE_KIT, PROBLEMS, kitSlots, kitInfo, prepPlan, costTotal, caseFuel } from './prep.js';
 import { TRUCK_TYPES, idleDrivers, idleTrucks, successChance, trustOf, trustMultiplier, ensureCompany } from './company.js';
 
 const $ = (id) => document.getElementById(id);
@@ -117,6 +117,7 @@ export function updateHUD() {
   const job = s.job;
   let obj = '';
   if (!job) obj = G.call?.stage === 'ring' ? '<b>Phone\'s ringing.</b><br>Y to answer.' : `<b>No active case.</b><br>${G.state.offers?.length ? 'Voicemail waiting: phone (Tab) → Jobs.' : 'Wait for a call, or phone (Tab) → Jobs to ask for work.'}`;
+  else if (G.sites.some((st) => (obj = st.objective?.(job) || ''))) { /* a site owns this case's objective (planes) */ }
   else if (job.hooked && job.kind === 'boat') obj = `<b>You've got the boat!</b> Run "${job.vehicle.name}" to Bayside Recovery on the east shore. Lake patrol will chase if anyone saw you.`;
   else if (job.hooked) obj = `<b>Hooked!</b> Tow the ${job.vehicle.desc} to Big Rick's impound lot.`;
   else {
@@ -327,11 +328,12 @@ export function renderPhone() {
     else {
       h += `<div class="card"><h3>${job.debtor.name}</h3>
         <div>${job.vehicle.desc}</div>
-        <div style="margin:4px 0">Plate <span class="plate">${job.vehicle.plate}</span>
+        <div style="margin:4px 0">${job.kind === 'plane' ? 'Tail' : job.kind === 'boat' ? 'Hull' : 'Plate'} <span class="plate">${job.vehicle.plate}</span>
           ${job.confirmed ? '<span class="pill">located</span>' : ''}${job.hooked ? '<span class="pill">hooked</span>' : ''}${job.spooked ? '<span class="pill warn">debtor spooked</span>' : ''}</div>
         <div class="meta">Client: ${CLIENTS[job.client].name} · ${stars(job.tier)}</div>
         <div class="meta">${job.value ? `Recovery value ${money(job.value)} · ${pctStr(job.pct)} fee = ${money(job.fee)}` : `Fee $${job.fee}`} · <b>Your cut ${money(payoutFor(job, s))}</b>${job.pushed ? ' · <span class="warn">you pushed for this rate, don\'t blow it</span>' : ''}</div>
         ${job.deadline ? `<div class="meta">Deadline: end of Day ${job.deadline}</div>` : ''}</div>`;
+      h += G.sites.map((st) => st.caseHtml?.(job) || '').join('');
       h += renderCondition(job, s) + renderToolbox(s, job) + renderPL(job, s);
       h += `<div class="card"><h3>Leads</h3>`;
       for (const id of job.leads) {
@@ -380,9 +382,9 @@ export function renderPhone() {
         ${locked ? `<span class="small dim"> needs ${u.rep} rep${u.needs ? ` + ${UPGRADES.find((x) => x.id === u.needs).name.toLowerCase()}` : ''}</span>` : ''}`}</div>`;
     }
     h += `<div class="card"><h3>Kit</h3><div class="meta">Tools for when the asset doesn't want to move. The truck holds ${kitSlots(s)}; the rest waits at the yard.</div></div>`;
-    for (const [id, k] of Object.entries(KIT)) {
+    for (const [id, k] of Object.entries(kitFor(s))) {
       const owned = s.kit?.[id];
-      h += `<div class="card"><h3>${k.name} ${owned ? '<span class="pill">owned</span>' : ''}</h3><div class="meta">${k.desc}</div>
+      h += `<div class="card"><h3>${k.plane ? '🛩 ' : ''}${k.name} ${owned ? '<span class="pill">owned</span>' : ''}</h3><div class="meta">${k.desc}</div>
         ${owned ? '' : `<button data-act="kitBuy" data-arg="${id}" ${s.money < k.price ? 'disabled' : ''}>Buy $${k.price}</button>`}</div>`;
     }
     for (const f of FUTURE) h += `<div class="card" style="opacity:.55"><h3>🔒 ${f.name}</h3><div class="meta">${f.desc} (${f.rep} rep)</div></div>`;
@@ -397,6 +399,7 @@ export function renderPhone() {
     const q = PRESETS[G.gfx.preset];
     h += `<div class="meta" style="margin-top:8px">Shadows: ${q.shadows ? q.shadowSize + 'px' : 'off'} · Glow: ${q.bloom ? 'on' : 'off'} · Resolution: ${Math.round(Math.min(devicePixelRatio, q.pixelRatio) * 100)}% · View distance: ${q.viewDist} m · People within ${q.peopleDist} m</div></div>`;
     h += `<div class="card"><h3>Performance</h3><button data-act="fps" class="${G.gfx.showFps ? '' : 'ghost'}">${G.gfx.showFps ? 'Hide' : 'Show'} FPS counter</button></div>`;
+    for (const site of G.sites) h += site.settingsHtml?.() || '';
   } else if (phoneTab === 'career') {
     h += `<div class="card"><h3>${rankFor(s.rep)}</h3>
       <div>Reputation: ${Math.floor(s.rep)}</div><div>Repos completed: ${s.jobsDone}</div><div>Failed / abandoned: ${s.jobsFailed}</div>
@@ -407,11 +410,15 @@ export function renderPhone() {
 }
 
 // ---------- Prep: condition sheet, toolbox, case P&L ----------
+// The kit you can buy / carry: plane tools once you hold a pilot certificate.
+const kitFor = (s) => (canFlyPlanes(s) ? { ...KIT, ...PLANE_KIT } : KIT);
+
 function renderCondition(job, s) {
-  const what = job.kind === 'boat' ? 'boat' : 'car';
+  const what = job.kind === 'boat' ? 'boat' : job.kind === 'plane' ? 'plane' : 'car';
+  const id = job.kind === 'boat' ? 'hull ID' : job.kind === 'plane' ? 'tail number' : 'plate';
   let h = `<div class="card"><h3>Condition</h3>`;
   if (!job.inspected) {
-    h += `<div class="meta">Unknown until you see it. Find the ${what}, confirm the ${job.kind === 'boat' ? 'hull ID' : 'plate'}, and get close${job.kind === 'boat' ? ' on foot' : ''} to look it over.</div></div>`;
+    h += `<div class="meta">Unknown until you see it. Find the ${what}, confirm the ${id}, and get close${job.kind !== 'car' && job.kind ? ' on foot' : ''} to look it over.</div></div>`;
     return h;
   }
   const all = Object.keys(job.cond || {}).filter((k) => job.cond[k]);
@@ -421,12 +428,15 @@ function renderCondition(job, s) {
     const p = PROBLEMS[k];
     if (job.fixed?.[k]) { h += `<div class="lead"><div>✔ ${p.label}<div class="meta">dealt with</div></div></div>`; continue; }
     const tool = p.kit.find((id) => s.loadout?.includes(id));
-    const how = tool ? `kit: ${KIT[tool].name.toLowerCase()}` : p.blocks ? "won't start as is" : p.slow ? 'can only run slow' : `no kit: ${p.bruteVerb} (+${p.bruteTime}s, louder)`;
+    const how = tool ? `kit: ${kitInfo(tool).name.toLowerCase()}` : p.legal ? 'not legal to fly: decide at the plane' : p.fuelStop ? 'fuel it before you go'
+      : p.blocks ? (job.kind === 'plane' ? 'stops you as is' : "won't start as is") : p.slow ? 'can only run slow'
+        : job.kind === 'plane' ? `no kit: ${p.bruteVerb} (slower, louder)` : `no kit: ${p.bruteVerb} (+${p.bruteTime}s, louder)`;
     h += `<div class="lead"><div>${tool ? '•' : '✖'} ${p.label}<div class="meta">${how}</div></div>
       <button class="ghost" data-act="pro" data-arg="${k}" ${s.money < p.pro.cost ? 'disabled' : ''}>${p.pro.who} $${p.pro.cost} · ${p.pro.hours < 1 ? `${Math.round(p.pro.hours * 60)}m` : `${p.pro.hours}h`}</button></div>`;
   }
-  if (plan.time) h += `<div class="meta" style="margin-top:6px">Adds ${plan.time.toFixed(1)}s to the ${job.kind === 'boat' ? 'hot-wire' : 'hook'}${plan.noise > 1.01 ? `, ${Math.round((plan.noise - 1) * 100)}% more noise` : ''}.</div>`;
-  if (job.kind !== 'boat') h += `<div class="meta">A specialist takes time. The car may be gone when they finish.</div>`;
+  if (plan.time && job.kind !== 'plane') h += `<div class="meta" style="margin-top:6px">Adds ${plan.time.toFixed(1)}s to the ${job.kind === 'boat' ? 'hot-wire' : 'hook'}${plan.noise > 1.01 ? `, ${Math.round((plan.noise - 1) * 100)}% more noise` : ''}.</div>`;
+  if (job.kind === 'plane') h += `<div class="meta">Work through these at the plane (E on foot). Specialists take time and some of them talk.</div>`;
+  else if (job.kind !== 'boat') h += `<div class="meta">A specialist takes time. The car may be gone when they finish.</div>`;
   return h + `</div>`;
 }
 
@@ -434,13 +444,13 @@ function renderToolbox(s, job) {
   const slots = kitSlots(s), lo = s.loadout || [];
   let h = `<div class="card"><h3>Toolbox <span class="small dim">${lo.length}/${slots} slots</span></h3>
     <div class="meta">${G.atYard ? 'You\'re at the yard. Pick what rides in the truck.' : 'Swap kit at the yard. What you see is what you have.'}</div>`;
-  for (const [id, k] of Object.entries(KIT)) {
+  for (const [id, k] of Object.entries(kitFor(s))) {
     const owned = s.kit?.[id], on = lo.includes(id);
     if (!owned) continue;
     h += `<div class="lead"><div>${on ? '🧰' : '·'} ${k.name}<div class="meta">${on ? 'in the truck' : 'at the yard'}</div></div>
       ${G.atYard ? `<button class="${on ? '' : 'ghost'}" data-act="kitToggle" data-arg="${id}">${on ? 'Unload' : 'Load'}</button>` : ''}</div>`;
   }
-  if (!job && !Object.keys(KIT).every((id) => s.kit?.[id])) h += `<div class="meta" style="margin-top:6px">Buy more kit in the Shop tab.</div>`;
+  if (!job && !Object.keys(kitFor(s)).every((id) => s.kit?.[id])) h += `<div class="meta" style="margin-top:6px">Buy more kit in the Shop tab.</div>`;
   return h + `</div>`;
 }
 
@@ -644,6 +654,12 @@ export function closeCall() {
 const hexCss = (n) => `#${(n ?? 0x888888).toString(16).padStart(6, '0')}`;
 function vehicleSvg(job) {
   const col = hexCss(job.vehicle.color);
+  if (job.kind === 'plane') {
+    return `<svg viewBox="0 0 200 70" class="asset-svg"><path d="M20 38 L60 34 L150 34 L176 30 L184 30 L178 40 L150 44 L60 44 L28 42 Z" fill="${col}" stroke="#9fe0a8" stroke-width="2"/>
+      <path d="M78 34 L92 14 L118 14 L112 34 Z" fill="${col}" stroke="#9fe0a8" stroke-width="2"/><path d="M168 30 L176 12 L184 12 L182 30" fill="${col}" stroke="#9fe0a8" stroke-width="2"/>
+      <line x1="16" y1="28" x2="16" y2="50" stroke="#9fe0a8" stroke-width="2"/><circle cx="70" cy="54" r="5" fill="#0c1a12" stroke="#9fe0a8" stroke-width="2"/><circle cx="34" cy="52" r="4" fill="#0c1a12" stroke="#9fe0a8" stroke-width="2"/>
+      <line x1="0" y1="60" x2="200" y2="60" stroke="#2f6b4a" stroke-dasharray="6 5"/></svg>`;
+  }
   if (job.kind === 'boat') {
     return `<svg viewBox="0 0 200 70" class="asset-svg"><path d="M10 38 L190 38 L170 60 L30 60 Z" fill="${col}" stroke="#9fe0a8" stroke-width="2"/>
       <path d="M60 38 L80 18 L140 18 L150 38" fill="none" stroke="#9fe0a8" stroke-width="2"/><line x1="0" y1="64" x2="200" y2="64" stroke="#2f6b4a" stroke-dasharray="6 5"/></svg>`;
@@ -664,7 +680,7 @@ function renderFile(job, call) {
     ${vehicleSvg(job)}
     <table class="file">
       ${row('ASSET', v.desc)}
-      ${row(job.kind === 'boat' ? 'HULL ID' : 'PLATE', `<span class="plate">${v.plate}</span>`)}
+      ${row(job.kind === 'boat' ? 'HULL ID' : job.kind === 'plane' ? 'TAIL NO.' : 'PLATE', `<span class="plate">${v.plate}</span>`)}
       ${row('DEBTOR', job.debtor.name)}
       ${row('LAST ADDRESS', P(job.places.listedHome)?.name || '—')}
       ${row('DELINQUENT', `${job.behind || 4} payments`)}

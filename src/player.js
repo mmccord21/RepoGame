@@ -96,6 +96,13 @@ export function backToTruck() {
 }
 // Hide the on-foot character (you climbed into a site's ride).
 export function stowPlayer() { if (playerChar) playerChar.mesh.visible = false; }
+// Climb out of a site's ride somewhere other than the truck (e.g. shutting a plane down on the ramp).
+export function putOnFoot(x, z, rot) {
+  if (!playerChar) { playerChar = makeCharacter(mulberry32(7)); G.scene.add(playerChar.mesh); }
+  playerChar.mesh.visible = true;
+  G.walker = new Walker(playerChar, { x, z, rot });
+  G.ride = null; G.mode = 'foot';
+}
 
 // The "[F] Get back in the truck" prompt candidate when you're on foot near it.
 export function truckPrompt() {

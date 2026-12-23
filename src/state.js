@@ -23,9 +23,7 @@ export const UPGRADES = [
     desc: 'More power. Outrun trouble while towing.' },
 ];
 
-export const FUTURE = [
-  { name: 'Airfield contracts — planes', rep: 60, desc: 'Coming soon: sneak onto airfields and fly the plane out.' },
-];
+export const FUTURE = [];   // locked "coming soon" cards for the Shop tab
 
 export function newState() {
   return {

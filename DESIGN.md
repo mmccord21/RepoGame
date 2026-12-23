@@ -221,7 +221,7 @@ Each phase is playable on its own and makes the existing game better.
 - Job P&L on the Case tab and at settlement: *Fee − Costs − Fuel = Profit*
 - *Deferred to planes:* keys and paperwork as condition items (logbooks, ferry permits), travel costs, mechanic's liens
 
-**Phase C — First plane** *(the milestone, next up)*
+**Phase C — First plane** *(the milestone)* — ✅ all three waves built
 
 Planned as three waves so several agents can work at once, each on its own git branch (worktree) and its own files. `main.js` is now 1,926 lines and almost every gameplay change touches it, so the refactor goes first and only one agent edits `main.js` at a time.
 
@@ -238,8 +238,10 @@ Planned as three waves so several agents can work at once, each on its own git b
 - **Pre-flight checklist** minigame ✅ built 2026-12-17 (`src/preflight.js`, test page `preflight-test.html`): walk around the plane on foot, hold E at each item's marker by zone (cockpit, nose, wings, tail), a clock and noise run while you do it. `startPreflight(job, plane3d)` → `depart()` gives `{ done, skipped, effects, detail, findings, time, noise }`; `plane.applyPreflight(effects, detail)` in `flight.js` makes every skipped item bite (yoke locked at rotation, dead airspeed needle, rope swings and holds it, chocks need a loud burst of power, bent prop, tow-bar prop strike, engine surges, fuel siphoning, lying fuel gauges, oil pressure then engine failure, flat tire)
 
 *Wave 3, one agent:*
-- **First single-engine repo, end to end:** call → tracker → travel → airstrip → prep/checklist → takeoff → flight → delivery → P&L. Integration only; don't split it up.
+- **First single-engine repo, end to end** ✅ built 2026-12-23 (`src/sites/planerepo.js`; shared flying controls in `src/planeride.js`): call → tracker → travel → airstrip → prep/checklist → takeoff → flight → delivery at Westfield → P&L. Endings: delivered, off-airport landing (lender trucks it), wreck (file lost), trucked by road. A driver brings your truck to the delivery field. Dev-server playtest shortcuts (phone ⚙ tab, `src/sites/playtest.js`) jump to any kind of case.
 - Then the engine decision (§12).
+
+*Next:* mechanics and playability first, then visuals and gameplay polish. Noted for the polish pass: every plane type uses the high-wing model, and the on-foot camera can clip inside hangar walls.
 
 *Can run alongside Phase C:* Phase E business pieces (negotiation memory, rival firms, specialist crew) in `company.js`/`calls.js`, once the plane case data work is merged, and §9 presentation touches (title card, end card, talking-head captions).
 

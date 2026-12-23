@@ -61,7 +61,7 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 let started = false;
 
 function onKeyPress(code) {
-  if (!started) return;
+  if (!started || G.overlayOpen) return;   // a full-screen panel (the flight tracker) has the keyboard
   if (G.cardOpen) { const n = Number(code.replace(/^(Digit|Numpad)/, '')); if (n >= 1) UI.pickCard(n - 1); return; }
   if (G.callOpen) { if (code === 'Escape') callAction('later'); return; }
   if (G.call?.stage === 'ring' && !G.phoneOpen && !G.mapOpen) {
@@ -163,7 +163,7 @@ UI.initUI(G, {
     else if (act === 'fps') { gfx.showFps = !gfx.showFps; saveGfx(gfx); }
     else if (act === 'pro') { callSpecialist(arg); }
     else if (act === 'kitBuy') {
-      const k = Prep.KIT[arg];
+      const k = Prep.kitInfo(arg);
       if (!k || s.kit[arg] || s.money < k.price) return;
       s.money -= k.price; s.kit[arg] = true;
       if (G.atYard && s.loadout.length < Prep.kitSlots(s)) s.loadout.push(arg);
@@ -217,7 +217,7 @@ UI.initUI(G, {
       if (!confirm('Reset your whole career?')) return;
       resetState();
       location.reload();
-    }
+    } else for (const site of SITES) site.phoneAction?.(act, arg);
   },
 });
 
@@ -240,7 +240,7 @@ function frame(now) {
   const t = now / 1000;
 
   if (started) {
-    const paused = G.phoneOpen || G.mapOpen || G.callOpen || G.cardOpen;
+    const paused = G.phoneOpen || G.mapOpen || G.callOpen || G.cardOpen || G.overlayOpen;
     if (!paused) {
       updatePlayer(dt);
       for (const site of SITES) site.updateRide?.(dt);

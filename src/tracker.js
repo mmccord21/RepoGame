@@ -29,6 +29,8 @@ export const AIRFIELDS = [
   { id: 'QHRV', name: 'Harrow Valley Regional', kind: 'regional', x: 430, y: 170, fuel: 6.4, base: true },
   { id: 'QBLM', name: 'Bellmont Executive', kind: 'regional', x: 250, y: 120, fuel: 6.9, base: true },
   { id: 'QCDR', name: 'Cedar Ridge Municipal', kind: 'regional', x: 640, y: 150, fuel: 6.1, base: true },
+  // The playable field east of town (src/sites/airstrip.js). Not a random home base: a plane case sets it (opts.home).
+  { id: 'QCVA', name: 'Cedar Valley Airfield', kind: 'regional', x: 540, y: 225, fuel: 6.3, local: true },
   { id: 'QSTN', name: 'Stanton Field', kind: 'city', x: 130, y: 300, fuel: 6.8 },
   { id: 'QGRF', name: 'Granite Falls Intl', kind: 'city', x: 780, y: 280, fuel: 7.1 },
   { id: 'QOWL', name: 'Owl Creek Ranch', kind: 'ranch', x: 480, y: 285, fuel: null },
@@ -164,7 +166,7 @@ export function generatePlane(rng, opts = {}) {
   }
 
   // One-off trips: noise the player has to see past. 1-2 in the history, maybe one ahead.
-  const oneOffDests = AIRFIELDS.filter((f) => !f.abroad && f.id !== home && (f.kind === 'ranch' || f.kind === 'city' || f.kind === 'regional'));
+  const oneOffDests = AIRFIELDS.filter((f) => !f.abroad && f.id !== home && !f.local && (f.kind === 'ranch' || f.kind === 'city' || f.kind === 'regional'));
   const oneOffs = (rng() < 0.5 ? 1 : 2) + (rng() < 0.6 ? 1 : 0);
   for (let n = 0, tries = 0; n < oneOffs && tries < 60; tries++) {
     const future = n >= oneOffs - 1 && oneOffs > 1 && rng() < 0.5;
@@ -270,7 +272,7 @@ export function scorePrediction(plane, pred) {
     if (overlap >= 0.5) {
       const wait = Math.max(0, g.from - ws);
       const note = base.atHome
-        ? `It's in its home hangar ${plane.hangar}: the owner's turf, so expect locks and eyes on it.`
+        ? `It's home (${plane.hangar}): the owner's turf, so expect locks and eyes on it.`
         : wait > 0 ? `You waited ${fmtDuration(wait)} before it taxied in.` : 'It was already sitting on the ramp when you got there.';
       return { ...base, outcome: 'caught', caught: true, waitHours: wait, groundHours: overlap, note };
     }

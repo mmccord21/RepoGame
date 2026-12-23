@@ -89,15 +89,16 @@ export function makePlaneClue(job, rng) {
   return options[0].c;
 }
 
-// One incoming file. Before you own a truck, only Rick calls. opts.kind = 'plane' forces a plane file.
+// One incoming file. Before you own a truck, only Rick calls. opts.kind = 'car' | 'boat' | 'plane'
+// forces that kind of file (playtesting).
 export function makeCallJob(world, rng, state, { client = null, kind = null } = {}) {
-  if (kind === 'plane' || (client === null && canFlyPlanes(state) && rng() < 0.5)) return makePlaneCall(world, rng, state, { client });
+  if (kind === 'plane' || (!kind && client === null && canFlyPlanes(state) && rng() < 0.5)) return makePlaneCall(world, rng, state, { client });
   const own = !!state.upgrades.ownTruck;
   let tier = 1;
   if (own) tier = state.rep >= 12 ? pick(rng, [2, 3, 3]) : state.rep >= 5 ? pick(rng, [1, 2, 2]) : pick(rng, [1, 1, 2]);
   else tier = state.rep >= 4 ? pick(rng, [1, 2]) : 1;
   if (!client) client = own ? pick(rng, ['firstState', 'firstState', 'apex', 'valley', 'valley', 'rick']) : 'rick';
-  const boat = client !== 'rick' && state.rep >= 15 && world.lake && rng() < 0.4;
+  const boat = kind ? kind === 'boat' && !!world.lake : client !== 'rick' && state.rep >= 15 && world.lake && rng() < 0.4;
   const job = boat
     ? generateBoatJob(world, rng, { tier: Math.min(3, tier + (rng() < 0.4 ? 1 : 0)) })
     : generateJob(world, rng, { client, tier });
