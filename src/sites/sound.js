@@ -99,7 +99,6 @@ function truck(still) {
   const t = G.truck, mode = G.mode;
   if (was.mode !== mode) {
     if ((was.mode === 'truck' && mode === 'foot') || (was.mode === 'foot' && mode === 'truck')) playSound('truckDoor');
-    if (was.mode && mode === 'boat') playSound('boatStart');
     was.mode = mode;
   }
 

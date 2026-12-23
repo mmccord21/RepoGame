@@ -11,9 +11,11 @@ try { Object.assign(settings, JSON.parse(localStorage.getItem(KEY)) || {}); } ca
 
 let ctx = null, master = null, analyser = null;
 const buses = {};
-const buffers = new Map();       // file → AudioBuffer (files that failed to load never get in)
+const buffers = new Map();       // name → its takes, as AudioBuffers (a file that fails to load adds none)
+const got = new Set();           // files that loaded
+const decoding = new Map();      // file → promise, so two sounds cut from one file decode it once
 const loops = new Map();         // id → { name, level, rate, pan, cutoff, glide, node }
-const lastAt = new Map(), lastFile = new Map();
+const lastAt = new Map(), lastTake = new Map();
 const recent = [];               // one-shots asked for lately, for debugging
 
 // Browsers only let audio start from a click or key press: call this from one.
@@ -26,7 +28,8 @@ export function unlock() {
     for (const b of BUSES) { buses[b] = ctx.createGain(); buses[b].connect(master); }
     applySettings();
     ctx.onstatechange = sync;
-    for (const def of Object.values(SOUNDS)) for (const file of def.files) load(file, def);
+    const all = Object.entries(SOUNDS).flatMap(([name, def]) => def.files.map((file) => load(name, def, file)));
+    Promise.all(all).then(() => decoding.clear());     // drop the uncut recordings
   }
   if (ctx.state === 'suspended' && !document.hidden) ctx.resume();
 }
@@ -47,15 +50,42 @@ function applySettings() {
 }
 
 // ---------------- Loading ----------------
-async function load(file, def) {
+async function decode(file) {
   try {
     const res = await fetch(BASE + file);
     // the dev server answers a missing file with the game's HTML page
-    if (!res.ok || (res.headers.get('content-type') || '').includes('text/html')) return;
-    const buf = await ctx.decodeAudioData(await res.arrayBuffer());
-    buffers.set(file, def.loop && def.xfade ? seamless(buf, def.xfade) : buf);
-    sync();
-  } catch { /* unreadable: stays silent */ }
+    if (!res.ok || (res.headers.get('content-type') || '').includes('text/html')) return null;
+    return await ctx.decodeAudioData(await res.arrayBuffer());
+  } catch { return null; }          // unreadable: stays silent
+}
+async function load(name, def, file) {
+  if (!decoding.has(file)) decoding.set(file, decode(file));
+  const whole = await decoding.get(file);
+  if (!whole) return;
+  const takes = buffers.get(name) || [];
+  for (const [from, to] of def.slices || [[def.from, def.to]]) {
+    const part = cut(whole, from, to, def);
+    takes.push(def.loop && def.xfade ? seamless(part, def.xfade) : part);
+  }
+  buffers.set(name, takes);
+  got.add(file);
+  sync();
+}
+
+// Just the stretch the manifest asks for. A one-shot cut short gets quick fades so it doesn't click.
+function cut(buf, from = 0, to = buf.duration, def) {
+  const rate = buf.sampleRate, a = Math.floor(from * rate), b = Math.min(buf.length, Math.ceil(to * rate));
+  if (a <= 0 && b >= buf.length) return buf;
+  const out = ctx.createBuffer(buf.numberOfChannels, b - a, rate);
+  const fadeIn = Math.floor(0.004 * rate), fadeOut = Math.floor((def.fadeOut || 0.03) * rate);
+  for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+    const data = out.getChannelData(ch);
+    data.set(buf.getChannelData(ch).subarray(a, b));
+    if (def.loop) continue;          // seamless() joins the ends itself
+    for (let i = 0; i < fadeIn && i < data.length; i++) data[i] *= i / fadeIn;
+    for (let i = 0; i < fadeOut && i < data.length; i++) data[data.length - 1 - i] *= i / fadeOut;
+  }
+  return out;
 }
 
 // Make a recording repeat cleanly: trim the silence off both ends (compressed files carry some),
@@ -80,8 +110,8 @@ function seamless(buf, seconds) {
   return out;
 }
 
-const loaded = (name) => SOUNDS[name]?.files.filter((f) => buffers.has(f)) || [];
-export const hasSound = (name) => loaded(name).length > 0;
+const takesOf = (name) => buffers.get(name) || [];
+export const hasSound = (name) => takesOf(name).length > 0;
 
 // source → gain → (low-pass) → pan → bus
 function chain(def, buffer, cutoff) {
@@ -106,13 +136,13 @@ export function playSound(name, { gain = 1, rate = 1, pan = 0 } = {}) {
   if (!ctx || ctx.state !== 'running' || settings.muted) return null;
   const now = ctx.currentTime;
   if (now - (lastAt.get(name) ?? -1e9) < (def.gap || 0)) return null;
-  const files = loaded(name);
-  if (!files.length) return null;
-  let i = Math.floor(Math.random() * files.length);
-  if (files.length > 1 && files[i] === lastFile.get(name)) i = (i + 1) % files.length;
-  lastFile.set(name, files[i]);
+  const takes = takesOf(name);
+  if (!takes.length) return null;
+  let i = Math.floor(Math.random() * takes.length);
+  if (takes.length > 1 && i === lastTake.get(name)) i = (i + 1) % takes.length;
+  lastTake.set(name, i);
   lastAt.set(name, now);
-  const node = chain(def, buffers.get(files[i]));
+  const node = chain(def, takes[i]);
   node.src.playbackRate.value = rate;
   node.gain.gain.value = def.gain * gain;
   node.pan.pan.value = pan;
@@ -138,9 +168,9 @@ function drive(loop) {
   const def = SOUNDS[loop.name];
   if (!ctx || ctx.state !== 'running' || !def) return;
   if (!loop.node) {
-    const file = loaded(loop.name)[0];
-    if (!file) return;
-    const node = loop.node = chain(def, buffers.get(file), loop.cutoff);
+    const buffer = takesOf(loop.name)[0];
+    if (!buffer) return;
+    const node = loop.node = chain(def, buffer, loop.cutoff);
     node.aim = {};
     node.gain.gain.value = 0;
     node.src.playbackRate.value = loop.rate;
@@ -170,10 +200,10 @@ function sync() { for (const loop of loops.values()) drive(loop); }
 
 // ---------------- Debugging (window.G.sound) ----------------
 export function soundDebug() {
-  const files = Object.values(SOUNDS).flatMap((d) => d.files);
+  const files = [...new Set(Object.values(SOUNDS).flatMap((d) => d.files))];
   return {
     context: ctx?.state || 'not started', settings: { ...settings },
-    loaded: [...buffers.keys()], missing: files.filter((f) => !buffers.has(f)),
+    loaded: [...got], missing: files.filter((f) => !got.has(f)),
     loops: Object.fromEntries([...loops].map(([id, l]) => [id, { level: +l.level.toFixed(3), rate: +l.rate.toFixed(2), playing: !!l.node }])),
     recent: [...recent],
   };

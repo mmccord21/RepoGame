@@ -32,6 +32,23 @@ The other aircraft (and their paint schemes) are original models built in code (
 ## Characters — CC0
 - Quaternius (https://quaternius.com): "Ultimate Modular Men" and "Ultimate Modular Women" packs (you, townspeople, debtors; walk/run/idle/wave/punch animations). Changed at load time: parts are mixed between characters, smoothed, merged and recoloured, and the pistol is dropped. Caps, glasses, the radio, keys, jacket lettering and idle poses are ours (`src/characters/`).
 
+## Sounds (`public/sounds/`) — CC0 (no attribution required, credited anyway)
+
+The long recordings are cut short (whole Ogg pages, not re-encoded); Freesound files are its Ogg preview copies.
+
+| Files | Recording | By | Source |
+|---|---|---|---|
+| `knock` | knocks on wood | sukondi | https://freesound.org/people/sukondi/sounds/553297/ |
+| `siren` | police siren loop | vlammenos | https://freesound.org/people/vlammenos/sounds/52906/ |
+| `owner_shout_m` | "ayy" | Sadiquecat | https://freesound.org/people/Sadiquecat/sounds/802501/ |
+| `owner_shout_f` | "hey" | Roses1401 | https://freesound.org/people/Roses1401/sounds/432241/ |
+| `tension` | orchestral suspense loop | awrmacd | https://freesound.org/people/awrmacd/sounds/387223/ |
+| `boat_motor` | outboard, on board | kyles | https://freesound.org/people/kyles/sounds/637744/ |
+| `plane_engine` | Cessna 172 start and idle | JLWSound | https://freesound.org/people/JLWSound/sounds/322321/ |
+| `stall_horn` | buzzer | 77Pacer | https://freesound.org/people/77Pacer/sounds/425272/ |
+| `hook_clunk`, `step_hard_*`, `step_grass_*`, `step_wood_*` | "Impact Sounds" | Kenney (https://kenney.nl) | https://github.com/Boyquotes/kenney-impact-sounds-for-godot |
+| `tap` | "Interface Sounds" | Kenney (https://kenney.nl) | https://github.com/Calinou/kenney-interface-sounds |
+
 ## Libraries
 - three.js — MIT License
 - EZ-Tree by Daniel Greenheck (https://github.com/dgreenheck/ez-tree) — MIT License (procedural trees, bark and leaf textures)
