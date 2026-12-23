@@ -8,6 +8,7 @@ import * as UI from './ui.js';
 import * as Biz from './company.js';
 import { G, rng, absHours, chasing, piloting } from './game.js';
 import { startJob } from './casework.js';
+import { hasSound, settings as soundSettings } from './sound/engine.js';
 
 export function toggleMap() {
   G.mapOpen = !G.mapOpen;
@@ -134,17 +135,20 @@ function endCall() {
   G.state.nextCallAt = absHours() + callDelay();
   saveState(G.state);
 }
-// Two-tone phone ring, made with WebAudio (no sound files).
+// The phone ring. sites/sound.js loops the recorded one (phoneRing in sound/manifest.js); until that
+// file exists this two-tone WebAudio ring stands in, following the same volume and mute.
 let actx = null, ringTimer = null;
 function ringBurst() {
+  if (soundSettings.muted || hasSound('phoneRing')) return;
+  const loud = 0.05 * (soundSettings.volume / 0.8) ** 1.5;
   try {
     actx ||= new AudioContext();
     const t0 = actx.currentTime;
     for (const start of [0, 0.5]) {
       const g = actx.createGain();
       g.gain.setValueAtTime(0, t0 + start);
-      g.gain.linearRampToValueAtTime(0.05, t0 + start + 0.02);
-      g.gain.setValueAtTime(0.05, t0 + start + 0.36);
+      g.gain.linearRampToValueAtTime(loud, t0 + start + 0.02);
+      g.gain.setValueAtTime(loud, t0 + start + 0.36);
       g.gain.linearRampToValueAtTime(0, t0 + start + 0.4);
       g.connect(actx.destination);
       for (const f of [440, 480]) {
