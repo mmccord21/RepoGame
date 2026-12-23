@@ -1,8 +1,11 @@
 // Sanity check for plane case data (Phase C, Wave 1). Rolls plane files and prints them.
 // Run: node tools/plane-cases.mjs [count] [seed]
+// Also checks every plane type: its flight spec and a scripted takeoff-to-full-stop circuit.
 import { makeCallJob, makePlaneCall, openingLines, negotiate, canFlyPlanes, canTakeCheckride } from '../src/calls.js';
 import { generatePlane, whereIs, disturbVisit, scorePrediction, mulberry32 } from '../src/tracker.js';
-import { generateJob, generateBoatJob, payoutFor, PLANE_TYPES, knock } from '../src/jobs.js';
+import { generateJob, generateBoatJob, generatePlaneJob, payoutFor, PLANE_TYPES, knock } from '../src/jobs.js';
+import { Plane, makeRunway, specFor, PLANE_SPECS, KT } from '../src/flight.js';
+import { FlightPilot } from '../src/flightpilot.js';
 import { rollCase, prepPlan, PROBLEMS, kitInfo, twistChoices, resolveOption, preflightFor, preflightResult,
   tripEstimate, chargeTravel, settleExpenses, costTotal, applyPrep, ensureKit } from '../src/prep.js';
 
@@ -144,6 +147,51 @@ for (let i = 0; i < HUNTS; i++) {
   }
 }
 console.log(`hunt: ${HUNTS} routines; the plane is on the field ${Math.round((onField / hoursSeen) * 100)}% of a file's hours`);
+
+// ---- Every type: a spec, a job, and a scripted circuit that ends stopped on the runway ----
+console.log('\n--- aircraft ---');
+const rw = makeRunway({ x: 0, z: 0, heading: 0, length: 900, width: 18, name: 'RWY' });
+const ground = (x, z) => ({ height: 0, surface: rw.contains(x, z) ? 'runway' : 'grass' });
+for (const [id, T] of Object.entries(PLANE_TYPES)) {
+  const spec = specFor(id);
+  check(!!PLANE_SPECS[id], `${id}: no flight spec`);
+  check(id === 'highWing' || spec.fuelMax === T.fuelGal, `${id}: fuel ${spec.fuelMax} vs ${T.fuelGal} gal`);
+  check(Math.round(spec.vRotate * KT) === T.rotateKts, `${id}: rotate speed differs from jobs.js`);
+  check(!!spec.tailwheel === T.tailwheel && !!spec.retract === (T.gear === 'retract'), `${id}: gear type differs from jobs.js`);
+  const job = generatePlaneJob(world, rng, { tier: 2, type: id });
+  rollCase(job, rng);
+  check(job.vehicle.model === id && job.vehicle.desc.includes(T.name), `${id}: wrong airplane on the file`);
+  check(job.value >= T.value[0] && job.value <= T.value[1], `${id}: value outside its range`);
+  check(!!prepPlan(job, state), `${id}: no prep plan`);
+
+  const plane = new Plane({ spec, groundAt: ground, runways: [rw], x: 0, z: -430, heading: 0, engine: true });
+  const pilot = new FlightPilot(plane, rw);
+  let t = 0, lift = null, top = 0, drift = 0;
+  const events = [];
+  while (t < 600 && pilot.phase !== 'stopped') {
+    plane.update(1 / 60, pilot.update()); t += 1 / 60;
+    const st = plane.state();
+    top = Math.max(top, st.ias * KT);
+    if (lift === null) { drift = Math.max(drift, Math.abs(plane.position.x)); if (!st.onGround) lift = plane.position.z + 430; }
+    for (const e of plane.drainEvents()) events.push(e.type);
+  }
+  const st = plane.state();
+  check(!st.crashed && pilot.phase === 'stopped' && rw.contains(plane.position.x, plane.position.z),
+    `${id}: circuit did not end stopped on the runway (${pilot.phase}, ${st.crashed || 'no crash'})`);
+  check(!events.includes('gear-up'), `${id}: the scripted pilot landed gear up`);
+  check(drift < 9, `${id}: swings off the runway on takeoff (${drift.toFixed(1)} m)`);
+  console.log(`  ${T.name.padEnd(18)} off after ${Math.round(lift)} m, ${Math.round(top)} kt max, circuit ${Math.round(t)} s`);
+
+  if (spec.retract) {   // the same circuit with the wheels forgotten: a belly landing, not a wreck
+    plane.reset({ x: 0, z: -430, heading: 0, engine: true });
+    const forgetful = new FlightPilot(plane, rw), seen = [];
+    for (let s2 = 0; s2 < 600 && !seen.includes('stopped') && !plane.crashed; s2 += 1 / 60) {
+      plane.update(1 / 60, { ...forgetful.update(), gear: plane.onGround && !forgetful.phase.match(/final|flare|rollout/) });
+      for (const e of plane.drainEvents()) seen.push(e.type);
+    }
+    check(seen.includes('gear-up') && plane.state().bellied && !plane.crashed, `${id}: gear-up landing not reported (${plane.crashed || seen.join(' ')})`);
+  }
+}
 
 console.log(fails ? `\n${fails} FAILURES` : '\nall checks passed');
 process.exit(fails ? 1 : 0);

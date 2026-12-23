@@ -65,7 +65,9 @@ const edgeHalos = [];      // their glow halos (THREE.Points)
 let pclUntil = -1;         // absolute game hours the edge lights stay on until
 let lightState = '';
 let shopDoor = 0, shopDoorCol = null;
-const amb = { p: null, active: false, x: 0, next: 0, loading: false };
+const amb = { p: null, fleet: [], active: false, x: 0, next: 0, loading: false };
+// who flies the pattern: one of each type, [type, PLANE_COLORS index]
+const PATTERN = [['highWing', 0], ['trainer', 1], ['taildragger', 3], ['lowWing', 2], ['bush', 4], ['biplane', 0]];
 let watchToast = 0, spottedAt = -99;
 
 export const airstrip = {
@@ -76,7 +78,10 @@ export const airstrip = {
   // Debug handle (window.G.debug.airstrip): the spots and their planes, the pattern plane, and
   // keyLights() to key the pilot-controlled lighting like a pilot on CTAF.
   init() { if (G.debug) G.debug.airstrip = { spots, amb, keyLights, field: () => field }; },
-  load: () => loadPlane().then((p) => { amb.p = p; p.root.visible = false; p.root.rotation.order = 'YXZ'; G.scene.add(p.root); }),
+  load: () => Promise.all(PATTERN.map(([type, c]) => loadPlane(undefined, { type, paint: type === 'highWing' ? null : PLANE_COLORS[c] }))).then((list) => {
+    for (const p of list) { p.root.visible = false; p.root.rotation.order = 'YXZ'; p.setSit(false); G.scene.add(p.root); }
+    amb.fleet = list; amb.p = list[0];
+  }),
   contains: (x, z) => x > G.world.B2 + 20 && Math.abs(z) < G.world.B2 + 20,
   populate,
   obstacles,
@@ -318,26 +323,30 @@ function populate(seed) {
     const pool = spots.filter((s) => s.kind === where);
     const s = pool[(Math.floor(r() * pool.length) + (job.plane.relocated || 0)) % pool.length];   // a spooked owner parks elsewhere
     const here = !G.planeRepo || (G.planeRepo.isHome(job) && !G.planeRepo.holds(job));
-    s.plane = { tail: job.vehicle.tail || job.vehicle.plate, color: job.vehicle.color, model: job.vehicle.model, isTarget: true, away: !here };
+    s.plane = { tail: job.vehicle.tail || job.vehicle.plate, paint: job.vehicle, model: job.vehicle.model, isTarget: true, away: !here };
     // One look-alike on the ramp, so the tail number matters.
     const free = spots.filter((x) => x.kind === 'tie' && !x.plane);
     const twin = free[Math.floor(r() * free.length)];
-    if (twin) twin.plane = { tail: otherTail(r, job), color: job.vehicle.color, model: job.vehicle.model };
+    if (twin) twin.plane = { tail: otherTail(r, job), paint: job.vehicle, model: job.vehicle.model };
   }
-  // Everybody else's planes.
+  // Everybody else's planes, the types dealt in turn so the ramp shows a mix.
   const models = Object.keys(PLANE_TYPES);
-  const chance = { tie: 0.5, bay: 0.7, shop: 0.45 };
+  for (let i = models.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [models[i], models[j]] = [models[j], models[i]]; }
+  let dealt = 0;
+  const chance = { tie: 0.8, bay: 0.7, shop: 0.6 };
   for (const s of spots) {
     if (s.plane || r() > chance[s.kind]) continue;
-    s.plane = { tail: otherTail(r, job), color: PLANE_COLORS[Math.floor(r() * PLANE_COLORS.length)].hex, model: models[Math.floor(r() * models.length)] };
+    const model = s.kind === 'bay' ? models[Math.floor(r() * models.length)] : models[dealt++ % models.length];
+    s.plane = { tail: otherTail(r, job), paint: PLANE_COLORS[Math.floor(r() * PLANE_COLORS.length)], model };
   }
   // Meshes: everything you can see (ramp, shop) plus the case plane wherever it is.
   for (const s of spots) {
     const pl = s.plane;
     if (!pl || pl.away || (s.kind === 'bay' && !pl.isTarget)) continue;
-    loadPlane(undefined, { tailNumber: pl.tail }).then((p) => {
+    // Only the case plane ever moves; the rest are a few draw calls each.
+    const paint = { color: pl.paint.color ?? pl.paint.hex, trim: pl.paint.trim };
+    loadPlane(undefined, { type: pl.model, paint, tailNumber: pl.tail, still: !pl.isTarget }).then((p) => {
       if (gen !== popGen) return;
-      tint(p, pl.color);
       p.setLights(false);
       p.root.rotation.y = s.yaw;
       const back = new THREE.Vector3(0, 0, s.wheels ? -p.mainGearZ : 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), s.yaw);
@@ -354,16 +363,6 @@ function otherTail(r, job) {
   return t;
 }
 
-// The livery is a texture; multiply the body by the plane's color (white stays white).
-function tint(p, hex) {
-  p.root.traverse((o) => {
-    if (o.isMesh && o.material?.name === 'body') {
-      o.material = o.material.clone();
-      o.material.color.setHex(hex).lerp(new THREE.Color(0xffffff), 0.08);
-    }
-  });
-}
-
 // Planes on the ramp and in the open shop are in the truck's way.
 function obstacles() {
   const out = [];
@@ -373,8 +372,9 @@ function obstacles() {
     const p = s.plane?.mesh;
     if (!p || s.kind === 'bay' || s.plane.away || p.root.parent !== planes) continue;   // the plane repo has it
     const { x, z } = p.root.position, fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
-    for (const k of [-2.6, 0, 2.4]) out.push({ x: x + fx * k, z: z + fz * k, r: 1.0 });
-    for (const k of [-4.2, 4.2]) out.push({ x: x + fz * k, z: z - fx * k, r: 1.2 });
+    const len = p.dims.z, tip = p.dims.x / 2 - 1.3;       // fuselage, then the wingtips
+    for (const k of [-0.31 * len, 0, 0.29 * len]) out.push({ x: x + fx * k, z: z + fz * k, r: 1.0 });
+    for (const k of [-tip, tip]) out.push({ x: x + fz * k, z: z - fx * k, r: 1.2 });
   }
   return out;
 }
@@ -405,7 +405,7 @@ function checkTail(s) {
   const job = G.state.job, p = s.plane;
   if (job?.kind !== 'plane') { UI.toast(`${p.tail} — no plane case open.`); return; }
   if (p.isTarget) return found(s, `tail number ${p.tail} on ${s.label}`);
-  UI.toast(p.color === job.vehicle.color ? `✖ ${p.tail} — same paint, wrong tail number.` : `✖ ${p.tail} — not ours.`, 'bad');
+  UI.toast(p.model === job.vehicle.model && (p.paint.color ?? p.paint.hex) === job.vehicle.color ? `✖ ${p.tail} — same paint, wrong tail number.` : `✖ ${p.tail} — not ours.`, 'bad');
 }
 
 function peek(s) {
@@ -561,7 +561,7 @@ function updateShopDoors(dt) {
 // Pattern traffic: now and then a plane comes in over the fence for runway 27, touches down and
 // goes around again, climbing out west over town. After dark its pilot keys the runway lights on.
 function updateAmbientFlight(dt, t) {
-  const P = amb.p;
+  let P = amb.p;
   if (!P) return;
   const now = absHours(), h = G.state.hours, night = h < 6.5 || h >= 19;
   if (!amb.active) {
@@ -569,6 +569,7 @@ function updateAmbientFlight(dt, t) {
     amb.next = now + (night ? 1.5 + Math.random() * 3 : 0.4 + Math.random() * 0.8);
     const F = G.focus;
     if (!F || F.x < 100 || piloting() || (night && h > 1 && h < 5)) return;
+    P = amb.p = amb.fleet[Math.floor(Math.random() * amb.fleet.length)];
     amb.active = true;
     amb.x = 2100;
     P.setLights(night);
@@ -584,6 +585,7 @@ function updateAmbientFlight(dt, t) {
   const pitch = x > TD ? 0.03 : x > LO ? 0.02 : 0.12;
   P.root.position.set(x, y, RWY.z);
   P.root.rotation.set(-pitch, -Math.PI / 2, 0);
+  P.setGear(x < LO - 80 ? 0 : 1);                  // retractables pull them up on the climb out
   P.spinProp(t * 140);
   P.update(t);
   if (x < -200) { amb.active = false; P.root.visible = false; }
@@ -628,7 +630,7 @@ function fboWitnessSpot(i, night, r) {
     if (i === 0) return null;                                  // the attendant, by the door
     const tied = spots.filter((s) => s.kind === 'tie' && s.plane && !s.plane.isTarget);
     const s = tied.length ? tied[Math.floor(r() * tied.length)] : spots[0];
-    return { x: s.x + 3.2, z: s.z + 1, y: 0 };                 // a pilot doing a walk-around
+    return { x: s.x + 3.2, z: s.z + 2.6, y: 0 };               // a pilot doing a walk-around, clear of low wings
   }
   const bays = spots.filter((s) => s.kind === 'bay');
   const s = bays[Math.floor(r() * bays.length)];

@@ -56,8 +56,8 @@ export class Boat {
   sync(dt) {
     this.t += dt;
     const bob = Math.sin(this.t * 1.7) * 0.05 + Math.sin(this.t * 0.9 + 1) * 0.03;
-    this.mesh.position.set(this.x, this.y + bob + Math.abs(this.pitch) * 1.2, this.z);
+    // lift as the bow rises, enough that the cockpit sole stays above the water at the stern
+    this.mesh.position.set(this.x, this.y + bob + Math.abs(this.pitch) * this.length * 0.42, this.z);
     this.mesh.rotation.set(this.pitch + Math.sin(this.t * 1.3) * 0.012, this.rot, this.roll + Math.sin(this.t * 1.1) * 0.015, 'YXZ');
-    for (const p of this.mesh.userData.props || []) p.rotation.z += this.speed * dt * 4;
   }
 }

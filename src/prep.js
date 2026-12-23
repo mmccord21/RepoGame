@@ -55,7 +55,7 @@ export const PROBLEMS = {
 // Plane-only kit. Kept out of KIT so the car/boat Shop and Toolbox don't change until planes unlock;
 // use kitInfo(id) to look up any tool, KIT or PLANE_KIT. Planes also use the jump pack, bolt cutters and lockout kit.
 export const PLANE_KIT = {
-  towBar: { name: 'Aircraft tow bar', price: 180, plane: true, desc: 'Clips to the nose wheel. Pull a plane out of a hangar by hand, quietly, without starting it inside.' },
+  towBar: { name: 'Aircraft tow bar', price: 180, plane: true, desc: 'Clips to the nose or tail wheel. Pull a plane out of a hangar by hand, quietly, without starting it inside.' },
   tireInflator: { name: 'Tire inflator', price: 90, plane: true, desc: 'Twelve-volt pump. A soft tire is taxiable after ten minutes. A shredded one is not.' },
   masterKeys: { name: 'Master key ring', price: 350, plane: true, desc: 'The handful of ignition and door keys that fit most older light planes.' },
 };
@@ -73,7 +73,7 @@ export const SPECIALISTS = {
 };
 const spec = (id, done, extra = {}) => ({ ...SPECIALISTS[id], id, done, ...extra });
 // Trucking a plane, by type (wings off, flatbed, reassembly).
-export const TRUCK_COST = { trainer: 3800, taildragger: 4200, highWing: 5200, lowWing: 6500 };
+export const TRUCK_COST = { trainer: 3800, taildragger: 4200, highWing: 5200, lowWing: 6500, bush: 5600, biplane: 4600 };
 
 Object.assign(PROBLEMS, {
   keysOffice: { kind: 'plane', label: 'Keys in the hangar office', see: 'No keys in the plane. There is a key cabinet on the hangar office wall, and the office is locked.',
@@ -101,7 +101,7 @@ Object.assign(PROBLEMS, {
     kit: ['tireInflator'], kitTime: 2, kitNoise: 1.05, kitVerb: 'pump the tire up',
     blocks: true, bruteVerb: 'it cannot taxi on the rim',
     pro: spec('mechanic', 'New tube in. It rolls.', { cost: 260 }) },
-  propChain: { kind: 'plane', label: 'Padlocked prop chain', see: 'A chain runs through the propeller and around the nose gear, padlocked.',
+  propChain: { kind: 'plane', label: 'Padlocked prop chain', see: 'A chain runs through the propeller and around the gear leg, padlocked.',
     kit: ['boltCutters'], kitTime: 1.5, kitNoise: 1.1, kitVerb: 'cut the prop chain',
     blocks: true, bruteVerb: 'the prop will not turn',
     pro: spec('locksmith', 'Chain is off.', { cost: 140, hours: 1 }) },

@@ -19,9 +19,11 @@ All by **DanielZhabotinsky** on Sketchfab. Optimized for the web (textures resiz
 
 | In game | Model | Author | Source |
 |---|---|---|---|
-| Single-engine plane (`public/models/plane.glb`) | "Cessna172" | **KOG_THORNS** (@ioai25312) on Sketchfab | https://sketchfab.com/3d-models/cessna172-d1b15841c29c43d0862667300bad55a4 |
+| Castell Sojourner, the four-seat high-wing (`public/models/plane.glb`) | "Cessna172" | **KOG_THORNS** (@ioai25312) on Sketchfab | https://sketchfab.com/3d-models/cessna172-d1b15841c29c43d0862667300bad55a4 |
 
 Modified for the game by `scripts/build-plane.mjs`: scaled to real size, most cockpit detail removed and the rest simplified, parts regrouped with hinge pivots, textures resized to 1K WebP, meshopt compression. Tail numbers are painted at runtime.
+
+The other aircraft (and their paint schemes) are original models built in code (`src/planebuild.js`); no third-party assets.
 
 ## Textures, skies and props — CC0 (no attribution required, credited anyway)
 - Poly Haven (https://polyhaven.com): textures `asphalt_02`, `concrete_pavement`, `sparse_grass`, `gravel_road`, `red_brick`, `weathered_plank_siding`; HDRIs `kloofendal_48d_partly_cloudy_puresky`, `qwantani_dusk_2_puresky`; models `street_lamp_02`, `covered_car`.

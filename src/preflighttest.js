@@ -8,7 +8,7 @@ import { loadPlane } from './planemodel.js';
 import { loadPeople, makeCharacter, peopleReady } from './people.js';
 import { Walker } from './foot.js';
 import { startPreflight } from './preflight.js';
-import { generatePlaneJob } from './jobs.js';
+import { generatePlaneJob, forcePlaneType } from './jobs.js';
 import { rollCase, PREFLIGHT_EFFECTS } from './prep.js';
 
 const $ = (id) => document.getElementById(id);
@@ -76,6 +76,7 @@ function mulberry(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = 
 
 function rollJob() {
   const rng = mulberry(seed);
+  forcePlaneType('highWing');                    // this page flies the high-wing; flight-test.html has every type
   const j = generatePlaneJob(WORLD, rng, { tier: 1 + Math.floor(rng() * 3) });
   rollCase(j, rng);
   // The test plane is always out on the ramp. A hangar/shop plane was pulled out, often with the tow bar.

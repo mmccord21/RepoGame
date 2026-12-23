@@ -123,18 +123,32 @@ export const PLANE_CLASSES = {
   turboprop: { label: 'turboprop', pct: [5, 7.5] },
   jet: { label: 'jet', pct: [4, 6] },
 };
-// Generic types (no makes or models). Numbers are what the flight model and fuel planning need.
-// value: [lo, hi] recovery value. fuelGal: usable. burnGph at cruise. Speeds in knots.
+// Types, all single-engine pistons (DESIGN §7 chapter 4). Names are invented; numbers are what the
+// flight model (flight.js PLANE_SPECS) and fuel planning need. value: [lo, hi] recovery value.
+// fuelGal: usable. burnGph at cruise. Speeds in knots.
 export const PLANE_TYPES = {
-  trainer: { cls: 'piston', label: 'two-seat trainer', value: [60000, 95000], seats: 2, gear: 'fixed', tailwheel: false,
-    fuelGal: 26, burnGph: 6, cruiseKts: 100, stallKts: 45, rotateKts: 55, rangeNm: 380, minRunwayFt: 1600 },
-  taildragger: { cls: 'piston', label: 'two-seat taildragger', value: [60000, 120000], seats: 2, gear: 'fixed', tailwheel: true,
-    fuelGal: 36, burnGph: 7, cruiseKts: 95, stallKts: 40, rotateKts: 50, rangeNm: 420, minRunwayFt: 1400 },
-  highWing: { cls: 'piston', label: 'four-seat high-wing', value: [90000, 170000], seats: 4, gear: 'fixed', tailwheel: false,
-    fuelGal: 53, burnGph: 9, cruiseKts: 120, stallKts: 48, rotateKts: 60, rangeNm: 600, minRunwayFt: 2000 },
-  lowWing: { cls: 'piston', label: 'four-seat low-wing retractable', value: [140000, 250000], seats: 4, gear: 'retract', tailwheel: false,
-    fuelGal: 64, burnGph: 11, cruiseKts: 150, stallKts: 55, rotateKts: 67, rangeNm: 750, minRunwayFt: 2400 },
+  trainer: { cls: 'piston', name: 'Halvard Pipit', label: 'two-seat trainer', value: [60000, 95000], seats: 2, gear: 'fixed', tailwheel: false,
+    fuelGal: 26, burnGph: 6, cruiseKts: 100, stallKts: 50, rotateKts: 53, rangeNm: 380, minRunwayFt: 1600 },
+  taildragger: { cls: 'piston', name: 'Redfern Yearling', label: 'two-seat taildragger', value: [60000, 120000], seats: 2, gear: 'fixed', tailwheel: true,
+    fuelGal: 36, burnGph: 6, cruiseKts: 75, stallKts: 37, rotateKts: 42, rangeNm: 420, minRunwayFt: 1400 },
+  highWing: { cls: 'piston', name: 'Castell Sojourner', label: 'four-seat high-wing', value: [90000, 170000], seats: 4, gear: 'fixed', tailwheel: false,
+    fuelGal: 53, burnGph: 9, cruiseKts: 115, stallKts: 50, rotateKts: 55, rangeNm: 600, minRunwayFt: 2000 },
+  lowWing: { cls: 'piston', name: 'Vantor Whimbrel', label: 'four-seat low-wing retractable', value: [140000, 250000], seats: 4, gear: 'retract', tailwheel: false,
+    fuelGal: 64, burnGph: 11, cruiseKts: 150, stallKts: 57, rotateKts: 65, rangeNm: 750, minRunwayFt: 2400 },
+  bush: { cls: 'piston', name: 'Tarbox Muskeg', label: 'bush taildragger', value: [150000, 240000], seats: 4, gear: 'fixed', tailwheel: true,
+    fuelGal: 56, burnGph: 12, cruiseKts: 100, stallKts: 45, rotateKts: 47, rangeNm: 500, minRunwayFt: 900 },
+  biplane: { cls: 'piston', name: 'Corvin Gadfly', label: 'aerobatic biplane', value: [80000, 180000], seats: 1, gear: 'fixed', tailwheel: true,
+    fuelGal: 28, burnGph: 11, cruiseKts: 120, stallKts: 47, rotateKts: 55, rangeNm: 260, minRunwayFt: 1500 },
 };
+// Which types turn up at each case tier (repeats weigh the draw).
+const TIER_TYPES = {
+  1: ['trainer', 'highWing', 'taildragger'],
+  2: ['highWing', 'lowWing', 'taildragger', 'bush', 'biplane'],
+  3: ['lowWing', 'lowWing', 'highWing', 'bush', 'biplane'],
+};
+// Playtesting: make the next plane file this type (sites/playtest.js, G.debug.planeCall).
+let forcedType = null;
+export const forcePlaneType = (type) => { forcedType = PLANE_TYPES[type] ? type : null; };
 export const PLANE_COLORS = [{ name: 'White/red', hex: 0xf2f2ee, trim: 0xb3261e }, { name: 'White/blue', hex: 0xf2f2ee, trim: 0x1d2c52 },
   { name: 'Cream/brown', hex: 0xe8dcc0, trim: 0x5a3a22 }, { name: 'Yellow', hex: 0xe8b923, trim: 0x1a1a1a }, { name: 'White/green', hex: 0xf2f2ee, trim: 0x1f6b3a }];
 
@@ -152,8 +166,9 @@ export function makeTailNumber(rng) {
 export function generatePlaneJob(world, rng, { tier = 1, client = null, type = null } = {}) {
   client ||= pick(rng, PLANE_CLIENTS);
   const debtor = makeDebtor(rng);
-  const types = tier >= 3 ? ['lowWing', 'lowWing', 'highWing'] : tier === 2 ? ['highWing', 'lowWing', 'taildragger'] : ['trainer', 'highWing', 'taildragger'];
-  const model = type || pick(rng, types), T = PLANE_TYPES[model];
+  const drawn = pick(rng, TIER_TYPES[Math.min(3, Math.max(1, tier))]);
+  const model = type || forcedType || drawn, T = PLANE_TYPES[model];
+  forcedType = null;
   const color = pick(rng, PLANE_COLORS);
   const year = 1968 + Math.floor(rng() * 45);
   const tail = makeTailNumber(rng);
@@ -167,7 +182,7 @@ export function generatePlaneJob(world, rng, { tier = 1, client = null, type = n
     seed: Math.floor(rng() * 1e9),
     kind: 'plane', client, tier, debtor,
     vehicle: { plane: true, model, cls: T.cls, color: color.hex, trim: color.trim, colorName: color.name, year,
-      plate: tail, tail, desc: `${color.name} ${year} ${T.label}` },
+      plate: tail, tail, desc: `${color.name} ${year} ${T.name} (${T.label})` },
     value, pct: 0, fee: 0,
     plane: {
       homeField: null,            // airfield id, set by the tracker / site (Wave 2)
