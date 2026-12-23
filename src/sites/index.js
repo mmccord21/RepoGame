@@ -54,10 +54,11 @@ import { flightschool } from './flightschool.js';
 import { planerepo } from './planerepo.js';
 import { playtest } from './playtest.js';
 import { scenery } from './scenery.js';
+import { story } from './story.js';
 
 // planerepo is not a place: it runs a plane case across the airstrip and the flight school field.
 // scenery isn't either: it draws the town's buildings and streets.
-export const SITES = [lake, town, airstrip, flightschool, planerepo, scenery];
+export const SITES = [lake, town, airstrip, flightschool, planerepo, scenery, story];
 if (import.meta.env?.DEV) SITES.push(playtest);   // phone ⚙ shortcuts while developing
 
 // Only the town you're in is built. These are in the towns that have somewhere to put them; the rest
