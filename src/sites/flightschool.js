@@ -258,7 +258,7 @@ function openDesk() {
   const done = (id) => fs.lessons[id] ? ' ✔' : '';
   const cert = s.licenses?.pilot;
   const locked = !cert && !canTakeCheckride(s);
-  const rows = LESSONS.map((l) => `<div style="margin:6px 0"><b>${l.name}</b> · $${priceOf(l)}${done(l.id)}<br><span class="dim">${l.desc}</span></div>`).join('');
+  const rows = LESSONS.map((l) => `<div class="lesson"><b>${l.name}</b> · $${priceOf(l)}${done(l.id)}<br><span class="dim">${l.desc}</span></div>`).join('');
   const gate = locked ? `<p class="neg">Checkride: ${gateText()}</p>` : '';
   const html = `${cert ? certificateHtml() : '<p>"Welcome in! Lessons are pay-as-you-go, anyone can take one. The checkride is different: our insurer wants a working professional, with a rig of their own and a name in the business."</p>'}${gate}${rows}
     <p class="dim">Controls: R/F throttle · W/S pitch · A/D roll (steer on the ground) · Q/E rudder · X/Z flaps · Space brakes · C camera · Backspace ends the flight.</p>`;
@@ -447,7 +447,7 @@ function showResult(lesson) {
     s.rep += 3;
     title = 'Checkride: PASSED';
     html = `<p>"${why} That's a pass. Congratulations, pilot."</p>${notes}${certificateHtml()}<p>Plane repos are open to you now: lenders will start calling with aircraft files.</p>`;
-    UI.toast('🛩 Pilot certificate earned! +3 rep', 'money');
+    UI.toast('🛩 Pilot certificate earned! +3 rep', 'money');   // ui.js draws the icon
   } else if (pass) {
     fs.lessons[def.id] = true;
     title = `${def.name}: complete`;
@@ -475,11 +475,11 @@ function endFlight() {
 
 function certificateHtml() {
   const l = G.state.licenses || {};
-  return `<div style="border:2px solid #c9a227;border-radius:8px;padding:10px 14px;margin:8px 0;background:linear-gradient(135deg,#1d2733,#2a3444);text-align:center">
-    <div style="letter-spacing:3px;font-size:11px;color:#c9a227">AIRMAN CERTIFICATE</div>
-    <div style="font-size:20px;font-weight:bold;margin:4px 0">PRIVATE PILOT</div>
-    <div style="font-size:12px">Airplane · Single-engine land</div>
-    <div class="dim" style="font-size:11px;margin-top:6px">No. ${l.pilotNo || '—'} · issued Day ${l.pilotDay ?? '—'} · Westfield Flight School</div>
+  return `<div class="certificate">
+    <div class="kicker">AIRMAN CERTIFICATE</div>
+    <div class="grade">PRIVATE PILOT</div>
+    <div>Airplane · Single-engine land</div>
+    <div class="fine">No. ${l.pilotNo || '—'} · issued Day ${l.pilotDay ?? '—'} · Westfield Flight School</div>
   </div>`;
 }
 

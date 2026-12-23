@@ -38,6 +38,7 @@
 //   waypoint()                    { x, z, name } to override the GPS marker, or null
 //   chasing()                     true while police (or similar) are on the way or on you
 //   beforeKnock(job)              before a door knock; may return a function to run after it
+//   guards(job, place)            true if whoever answers there won't give it up just for the asking
 //   onJobEnd(success)             the case file is closing (you're already back in the truck)
 //   dropCase()                    the case was pulled: remove the asset from the world
 //   objective(job)                HTML for the HUD objective panel while this site owns the case (first non-null wins)
@@ -53,10 +54,11 @@ import { flightschool } from './flightschool.js';
 import { planerepo } from './planerepo.js';
 import { playtest } from './playtest.js';
 import { scenery } from './scenery.js';
+import { story } from './story.js';
 
 // planerepo is not a place: it runs a plane case across the airstrip and the flight school field.
 // scenery isn't either: it draws the town's buildings and streets.
-export const SITES = [lake, town, airstrip, flightschool, planerepo, scenery];
+export const SITES = [lake, town, airstrip, flightschool, planerepo, scenery, story];
 if (import.meta.env?.DEV) SITES.push(playtest);   // phone ⚙ shortcuts while developing
 
 // Only the town you're in is built. These are in the towns that have somewhere to put them; the rest

@@ -12,6 +12,7 @@ import { Boat } from '../boatphys.js';
 import { makeBoat, boatParts } from '../boatmodels.js';
 import { Kit, matrix, merge, meshes } from '../boatkit.js';
 import { Wake } from '../boatfx.js';
+import { addLight, usingLightMap } from '../nightlights.js';
 import { makeCharacter, makePlayerCharacter, peopleReady } from '../people.js';
 import { G, keys, mulberry32, fmt } from '../game.js';
 import { backToTruck, stowPlayer, updateCamera } from '../player.js';
@@ -37,6 +38,7 @@ export const lake = {
       const sl = L.slips[Math.floor(r() * L.slips.length)];
       return { x: sl.board.x, z: sl.board.z + (r() - 0.5) * 6, y: L.dockY };
     };
+    lightMarina(L, marina);
   },
 
   // North of town: Marina Rd, the marina lot and the water.
@@ -65,6 +67,7 @@ export const lake = {
     updateHotwire(dt);
     updatePatrol(dt);
     G.world.lake.update(t);
+    if (usingLightMap()) G.world.lake.poolMesh.visible = false;   // the lamps light the planks themselves
     if (G.marina) G.marina.visible = Math.hypot(G.focus.x, G.focus.z - 370) < 330;
     updateInspect();
   },
@@ -376,6 +379,15 @@ function deliverBoat() {
   UI.toast(`${G.world.lake.recovery.name}: "Nice and clean. We'll run you back to your truck."`, 'money');
   saveState(G.state);             // at the yard: a reload during the settlement cards delivers it again
   startSettlement();
+}
+
+// ---------------- Night lamps ----------------
+function lightMarina(L, marina) {
+  for (const p of L.lamps) addLight({ x: p.x, y: p.y + p.h, z: p.z, r: p.r * 2.1, i: 1.35, color: 0xffc680 });
+  const { x, z } = marina.door;                  // the office porch and its windows face the lot
+  addLight({ x, y: 2.4, z: z + 0.5, r: 8, i: 1.15, color: 0xffbd6e, nz: -1 });
+  for (const dx of [-4, 3.6, 6.8, 10]) addLight({ x: x + dx, y: 1.8, z: z + 0.7, r: 5, i: 0.6, color: 0xffc27e, nz: -1 });
+  for (const s of L.slips) addLight({ x: s.pierX + s.side * 1.1, y: 1.4, z: s.fingerZ, r: 3.6, i: 0.6, color: 0x9fd4ff });
 }
 
 // ---------------- Lake patrol ----------------

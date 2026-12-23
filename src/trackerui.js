@@ -21,7 +21,7 @@ export function openTracker(plane, { onCommit = null, onClose = null, parent = d
         <span class="trk-brand">SKYTRAIL // flight history</span>
         <span class="trk-tail">${plane.tail}</span>
         <span class="trk-dim">last 30 days · times local · ${legs.length} flights shown</span>
-        <button class="trk-x ghost" data-trk="close" title="Close (Esc)">✕</button>
+        <button class="trk-x ghost" data-trk="close" title="Close (Esc)" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </header>
       <div class="trk-body">
         <div class="trk-mapwrap"><canvas class="trk-map"></canvas>
@@ -68,8 +68,8 @@ export function openTracker(plane, { onCommit = null, onClose = null, parent = d
       const fa = fieldById(l.from), fb = fieldById(l.to);
       html.push(`<tr class="trk-leg" data-leg="${l.id}">
         <td><span class="trk-dow">${dowName(plane, dayOf(l.dep))}</span> ${dayLabel(plane, dayOf(l.dep)).slice(4)}</td>
-        <td title="${fa.name}">${l.from}${fa.abroad ? '<sup>✈︎</sup>' : ''}</td><td>${fmtClock(hourOf(l.dep))}</td>
-        <td title="${fb.name}">${l.to}${fb.abroad ? '<sup>✈︎</sup>' : ''}</td><td>${fmtClock(hourOf(l.arr))}${dayOf(l.arr) !== dayOf(l.dep) ? '<sup>+1</sup>' : ''}</td>
+        <td title="${fa.name}">${l.from}${fa.abroad ? '<sup>INT</sup>' : ''}</td><td>${fmtClock(hourOf(l.dep))}</td>
+        <td title="${fb.name}">${l.to}${fb.abroad ? '<sup>INT</sup>' : ''}</td><td>${fmtClock(hourOf(l.arr))}${dayOf(l.arr) !== dayOf(l.dep) ? '<sup>+1</sup>' : ''}</td>
         <td class="trk-dim">${fmtDuration(l.arr - l.dep)}</td></tr>`);
     }
     tbody.innerHTML = html.join('') || '<tr class="trk-gap"><td colspan="6">No flights touching this field.</td></tr>';
