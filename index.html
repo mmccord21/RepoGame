@@ -9,83 +9,97 @@
 <body>
   <canvas id="game"></canvas>
 
-  <!-- HUD -->
+  <!-- HUD (icons marked data-icon are filled in by src/ui.js) -->
   <div id="hud" class="hidden">
     <div id="stats" class="panel">
-      <div class="row"><span id="money">$0</span><span id="rank"></span></div>
-      <div class="row small"><span id="clock"></span><span id="day"></span></div>
-      <div class="row small dim" id="truckline"></div>
+      <div class="st-main">
+        <div><span id="money">$0</span><span id="rank"></span></div>
+        <div class="st-time"><i id="ff" class="hidden" data-icon="fast"></i><span id="clock"></span><span id="day"></span></div>
+      </div>
+      <div id="truckline"></div>
     </div>
 
     <div id="topcenter">
       <div id="street"></div>
-      <div id="gps" class="hidden"><span id="gpsArrow">▲</span> <span id="gpsText"></span></div>
+      <div id="gps" class="hidden"><span id="gpsArrow" data-icon="arrow"></span> <span id="gpsText"></span></div>
     </div>
 
     <canvas id="minimap" width="220" height="220"></canvas>
 
-    <div id="objective" class="panel small"></div>
+    <div id="objective"></div>
 
     <div id="alert" class="hidden">
       <div class="label" id="alertLabel">NOISE</div>
       <div class="bar"><div id="alertFill"></div></div>
     </div>
-    <div id="heat" class="hidden">🚨 <span id="heatText">POLICE RESPONDING</span></div>
+    <div id="heat" class="hidden"><i data-icon="siren"></i> <span id="heatText">POLICE RESPONDING</span></div>
 
-    <div id="prompt" class="hidden">
-      <div id="promptText"></div>
-      <div class="bar"><div id="promptFill"></div></div>
-    </div>
+    <!-- Bottom centre stack: the instrument panel (src/planeride.js) and captions (src/sites/story.js) join it. -->
+    <div id="dock">
+      <div id="dialog" class="hidden">
+        <div class="dlg-head"><span id="dialogSpeaker"></span></div>
+        <div id="dialogText"></div>
+        <div class="hint"><kbd>E</kbd> or click to close</div>
+      </div>
 
-    <div id="dialog" class="hidden">
-      <div id="dialogSpeaker"></div>
-      <div id="dialogText"></div>
-      <div class="hint">[E] / click to close</div>
+      <div id="prompt" class="hidden">
+        <div id="promptText"></div>
+        <div class="bar"><div id="promptFill"></div></div>
+      </div>
     </div>
 
     <div id="ring" class="hidden">
-      <div class="ring-icon">📞</div>
-      <div class="ring-who"><div id="ringWho"></div><div id="ringSub" class="small dim"></div></div>
-      <button data-call="answer">Answer <span class="key">Y</span></button>
+      <div class="ring-icon" id="ringAvatar"></div>
+      <div class="ring-who"><div class="ring-label">Incoming call</div><div id="ringWho"></div><div id="ringSub" class="small dim"></div></div>
+      <button data-call="answer"><i data-icon="phone"></i> Answer <span class="key">Y</span></button>
       <button class="ghost" data-call="decline">Decline <span class="key">N</span></button>
     </div>
 
     <div id="toasts"></div>
-    <div id="help" class="small dim">WASD drive · Space brake · E interact · F get out/in · Tab phone · M map · hold T wait · C camera</div>
+    <div id="help"></div>
   </div>
 
   <!-- Phone -->
   <div id="phone" class="hidden">
     <div class="phone-frame">
-      <div class="phone-tabs">
-        <button data-tab="case">Case</button>
-        <button data-tab="notes">Board</button>
-        <button data-tab="jobs">Jobs</button>
-        <button data-tab="shop">Shop</button>
-        <button data-tab="biz">🏢</button>
-        <button data-tab="career">Career</button>
-        <button data-tab="settings">⚙</button>
+      <div class="phone-screen">
+        <div class="phone-status">
+          <span id="phoneTime"></span>
+          <span class="phone-notch"></span>
+          <span class="phone-sys"><i data-icon="signal"></i><i data-icon="battery"></i></span>
+        </div>
+        <div class="phone-head"><span id="phoneApp">Case file</span><span id="phoneCash"></span></div>
+        <div id="phoneBody"></div>
+        <div class="phone-tabs">
+          <button data-tab="case">Case</button>
+          <button data-tab="notes">Board</button>
+          <button data-tab="jobs">Jobs</button>
+          <button data-tab="shop">Shop</button>
+          <button data-tab="biz">Company</button>
+          <button data-tab="career">Career</button>
+          <button data-tab="settings">Settings</button>
+        </div>
+        <div class="phone-home"></div>
       </div>
-      <div id="phoneBody"></div>
-      <div class="phone-foot dim small">Tab to close</div>
     </div>
+    <div class="phone-hint"><kbd>Tab</kbd> put the phone away</div>
   </div>
 
-  <!-- Incoming call + office computer -->
+  <!-- Incoming call + the file on the desk -->
   <div id="call" class="hidden">
     <div class="call-wrap">
       <div class="call-left">
         <div class="caller">
           <div class="avatar" id="callAvatar"></div>
           <div><div id="callName"></div><div id="callOrg" class="small dim"></div></div>
-          <div id="callTimer" class="small dim"></div>
+          <div id="callTimer"></div>
         </div>
         <div id="callLog"></div>
         <div id="callChoices"></div>
       </div>
-      <div class="monitor">
-        <div class="monitor-screen" id="callFile"></div>
-        <div class="monitor-stand"></div>
+      <div class="folder">
+        <div class="folder-tab">Case file</div>
+        <div class="folder-body"><div class="sheet" id="callFile"></div></div>
       </div>
     </div>
   </div>
@@ -94,21 +108,27 @@
   <div id="card" class="hidden">
     <div class="card-box">
       <div id="cardTitle"></div>
-      <div id="cardBody"></div>
-      <div id="cardChoices"></div>
+      <div class="card-stripe"></div>
+      <div class="card-scroll">
+        <div id="cardBody"></div>
+        <div id="cardChoices"></div>
+      </div>
+      <div id="cardStamp" class="hidden"></div>
     </div>
   </div>
 
   <!-- Big map -->
   <div id="bigmap" class="hidden">
     <canvas id="bigmapCanvas"></canvas>
-    <div class="bigmap-hint small">Click a place to set GPS · M to close</div>
+    <div class="bigmap-hint small">Click a place to set GPS · <kbd>M</kbd> to close</div>
   </div>
 
   <!-- Title -->
   <div id="title">
     <div class="title-card">
+      <div class="title-kicker">Asset recovery</div>
       <h1>HOOK <span>&amp;</span> HAUL</h1>
+      <div class="title-stripe"></div>
       <p class="tag">Find it. Hook it. Get out.</p>
       <p class="dim small">Prototype: repo cars, then boats, then planes (get your pilot certificate at the flight school in Westfield).</p>
       <div class="title-buttons">
@@ -117,8 +137,8 @@
       </div>
       <div class="credits small dim">Vehicle models by DanielZhabotinsky (CC BY 4.0) · Trees: EZ-Tree (MIT) · People: Quaternius (CC0) — full list in CREDITS.md</div>
       <div class="controls small">
-        <b>Drive</b> WASD / arrows · <b>Brake</b> Space · <b>Interact</b> E (knock, run plates, hold to hook)<br/>
-        <b>Phone</b> Tab (case file, notes, jobs, shop) · <b>Map</b> M · <b>Wait</b> hold T while stopped · <b>Camera</b> C
+        <span><kbd>WASD</kbd>drive</span><span><kbd>Space</kbd>brake</span><span><kbd>E</kbd>knock, run plates, hold to hook</span>
+        <span><kbd>Tab</kbd>phone</span><span><kbd>M</kbd>map</span><span><kbd>T</kbd>hold to wait while stopped</span><span><kbd>C</kbd>camera</span>
       </div>
     </div>
   </div>
