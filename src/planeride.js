@@ -93,8 +93,9 @@ export function applyFlightFog(t) {
 function makeHud() {
   const el = document.createElement('div');
   el.id = 'planeHud';
-  el.style.cssText = 'position:fixed;left:50%;bottom:34px;transform:translateX(-50%);min-width:520px;max-width:780px;padding:10px 14px;background:rgba(12,16,22,0.78);border:1px solid rgba(255,255,255,0.15);border-radius:10px;color:#e8eef5;font:13px "Segoe UI",sans-serif;z-index:20;display:none;pointer-events:none';
-  document.body.appendChild(el);
+  el.style.display = 'none';
+  // The bottom stack of the game HUD, so speech and captions sit above the panel instead of under it.
+  (document.getElementById('dock') || document.body).appendChild(el);
   return el;
 }
 
@@ -117,14 +118,14 @@ export function renderHud(plane, { title = '', right = '', text = '', extra = ''
     const g = s.fuelGauge, low = g < plane.spec.fuelMax * 0.15;
     cells.push(['FUEL', `<span style="color:${low ? '#ff5a4a' : 'inherit'}">${g.toFixed(1)} gal</span>`]);
   }
-  const html = cells.map(([k, v]) => `<div style="text-align:center"><div style="font-size:10px;color:#9fb0c2">${k}</div><div style="font-size:17px;font-weight:600">${v}</div></div>`).join('');
+  const html = cells.map(([k, v]) => `<div class="ph-cell"><small>${k}</small><span>${v}</span></div>`).join('');
   let line = extra;
   if (s.stallWarning) line = '<span style="color:#ff5a4a;font-weight:700">STALL WARNING — nose down, power up</span>';
   if (s.retract && !s.onGround && s.gearPos < 0.6 && s.agl < 45 && s.vs < -0.5) line = '<span style="color:#ff5a4a;font-weight:700">GEAR UP — press G</span>';
   if (!s.engineRunning && !s.crashed && !s.onGround) line = `<span style="color:#ff5a4a;font-weight:700">ENGINE OUT — best glide ~${Math.round(plane.spec.vApproach * KT)} kt, pick a field</span>`;
-  hud.innerHTML = `<div style="display:flex;justify-content:space-between;color:#c9a227;font-size:11px;letter-spacing:1px;margin-bottom:4px"><span>${title.toUpperCase()}</span><span>${right}</span></div>
-    <div style="font-size:14px;margin-bottom:6px">${text}</div>
-    <div style="display:grid;grid-template-columns:repeat(${cells.length},1fr);gap:6px;margin-bottom:4px">${html}</div>
-    <div style="min-height:18px">${line}</div>
-    <div style="font-size:11px;color:#8494a6;margin-top:4px">${footer ?? 'R/F throttle · W/S pitch · A/D roll / steer · Q/E rudder · X/Z flaps · Space brakes · C camera · Backspace end'}${s.retract ? ' · G gear' : ''}</div>`;
+  hud.innerHTML = `<div class="ph-head"><span>${title}</span><span>${right}</span></div>
+    <div class="ph-text">${text}</div>
+    <div class="ph-cells">${html}</div>
+    <div class="ph-line">${line}</div>
+    <div class="ph-foot">${footer ?? 'R/F throttle · W/S pitch · A/D roll / steer · Q/E rudder · X/Z flaps · Space brakes · C camera · Backspace end'}${s.retract ? ' · G gear' : ''}</div>`;
 }
