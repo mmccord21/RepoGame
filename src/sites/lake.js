@@ -14,7 +14,8 @@ import { Kit, matrix, merge, meshes } from '../boatkit.js';
 import { Wake } from '../boatfx.js';
 import { makeCharacter, makePlayerCharacter, peopleReady } from '../people.js';
 import { G, keys, mulberry32, fmt } from '../game.js';
-import { backToTruck, stowPlayer } from '../player.js';
+import { backToTruck, stowPlayer, updateCamera } from '../player.js';
+import { HOME_TOWN } from '../towns.js';
 import { startSettlement, inspectAsset, pullCase } from '../casework.js';
 
 let wake = null, helmsman = null, delivered = null;
@@ -60,6 +61,7 @@ export const lake = {
   updateRide(dt) { if (G.mode === 'boat') updateBoating(dt); },
 
   update(dt, t) {
+    resumeAboard();
     updateHotwire(dt);
     updatePatrol(dt);
     G.world.lake.update(t);
@@ -85,6 +87,8 @@ export const lake = {
   },
 };
 
+const targetOpts = (job) => ({ model: job.vehicle.model, color: job.vehicle.color, name: job.vehicle.name, reg: job.vehicle.plate });
+
 // ---------------- Marina: moored boats ----------------
 // Everyone's boat but the one you're after is merged pier by pier (hulls, ropes, fenders and all),
 // so a full marina costs a handful of draw calls. Rails, cleats and the like drop out at a distance.
@@ -101,15 +105,17 @@ function spawnMarina(seed) {
   G.boatTarget = null;
   const r = mulberry32((seed ^ 0x5bd1e995) >>> 0);
   const job = G.state.job;
-  const isBoatJob = job?.kind === 'boat' && !job.hooked;
+  const isBoatJob = job?.kind === 'boat';
   const models = Object.keys(BOAT_TYPES);
   let decoys = isBoatJob ? 2 : 0;
   const piers = new Map();      // pier x → { boats, ropes }
   for (const sl of L.slips) {
     sl.boat = null;
     let opts;
-    if (isBoatJob && sl.idx === job.slipIdx) opts = { model: job.vehicle.model, color: job.vehicle.color, name: job.vehicle.name, reg: job.vehicle.plate, target: true };
-    else if (r() < 0.72) {
+    if (isBoatJob && sl.idx === job.slipIdx) {
+      if (job.hooked) continue;               // you took it: the slip stays empty
+      opts = { ...targetOpts(job), target: true };
+    } else if (r() < 0.72) {
       const name = BOAT_NAMES[Math.floor(r() * BOAT_NAMES.length)];
       opts = decoys-- > 0 && name !== job.vehicle.name
         ? { model: job.vehicle.model, color: job.vehicle.color, name }
@@ -289,25 +295,55 @@ function boardBoat() {
   const job = G.state.job, bt = G.boatTarget, L = G.world.lake;
   job.hooked = true;
   job.notes.push(`Hot-wired "${job.vehicle.name}" out of slip ${bt.slip.id} (${fmt()}).`);
-  const bt0 = BOAT_TYPES[job.vehicle.model];
-  const boat = new Boat(bt.mesh, { x: bt.mesh.position.x, z: bt.mesh.position.z, rot: bt.slip.rot, length: bt.mesh.userData.length || 6, width: bt.mesh.userData.width || 2.4, maxSpeed: bt0.maxSpeed });
-  boat.y = L.waterY;
-  G.marina.remove(bt.mesh); G.scene.add(bt.mesh);
+  G.marina.remove(bt.mesh);
   G.marina.remove(bt.lines);          // lines off
+  takeHelm(bt.mesh, { x: bt.mesh.position.x, z: bt.mesh.position.z, rot: bt.slip.rot });
+  UI.toast(`You're in. Back out (S), then run it to ${L.recovery.name} on the east shore.`, 'money');
+  if (lowOnFuel(job)) {
+    job.notes.push('Ran it on fumes, slowly.');
+    UI.toast('Fuel gauge on E. Keep it slow or you won\'t make the ramp.', 'bad');
+  }
+  saveBoatPos();
+  saveState(G.state);
+}
+
+const lowOnFuel = (job) => job.cond?.fuel && !job.fixed?.fuel;
+
+// Under way: the boat is yours to drive and you're at the wheel.
+function takeHelm(mesh, at) {
+  const job = G.state.job;
+  const boat = new Boat(mesh, { ...at, length: mesh.userData.length || 6, width: mesh.userData.width || 2.4, maxSpeed: BOAT_TYPES[job.vehicle.model].maxSpeed * (lowOnFuel(job) ? 0.45 : 1) });
+  boat.y = G.world.lake.waterY;
+  G.scene.add(mesh);
   if (!wake) { wake = new Wake(); G.scene.add(wake.group); }
   wake.group.visible = true;
-  if (peopleReady()) standAtHelm(bt.mesh, helmsman ||= makePlayerCharacter());
+  if (peopleReady()) standAtHelm(mesh, helmsman ||= makePlayerCharacter());
   G.boating = { boat };
   stowPlayer();
   G.mode = 'boat'; G.ride = boat;
   G.waypointId = null;
-  UI.toast(`You're in. Back out (S), then run it to ${L.recovery.name} on the east shore.`, 'money');
-  if (job.cond?.fuel && !job.fixed?.fuel) {
-    boat.maxSpeed *= 0.45;
-    job.notes.push('Ran it on fumes, slowly.');
-    UI.toast('Fuel gauge on E. Keep it slow or you won\'t make the ramp.', 'bad');
+}
+
+// The save carries where the boat is, so a reload can't leave you with the boat on paper and none in the water.
+function saveBoatPos() {
+  const { x, z, rot } = G.boating.boat;
+  G.state.job.boatAt = { x, z, rot };
+}
+
+// The case says you have the boat but you're not in it (the page was reloaded): back to the wheel.
+function resumeAboard() {
+  const job = G.state.job;
+  if (G.boating || job?.kind !== 'boat' || !job.hooked || job.settling) return;
+  if ((job.town || HOME_TOWN) !== G.state.town) return;       // it's on the other town's water
+  const mesh = makeBoat(targetOpts(job));
+  let at = job.boatAt;
+  if (!at) {                                                  // no saved position: start from its slip
+    const L = G.world.lake, sl = L.slips[job.slipIdx], pos = L.park(sl, boatParts(targetOpts(job)));
+    at = { x: pos.x, z: pos.z, rot: sl.rot };
   }
-  saveState(G.state);
+  takeHelm(mesh, at);
+  updateCamera(0, true);
+  UI.toast(`Back at the wheel of "${job.vehicle.name}".`);
 }
 
 function updateBoating(dt) {
@@ -317,6 +353,7 @@ function updateBoating(dt) {
     steer: (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0),
   };
   b.update(dt, input, L);
+  saveBoatPos();                  // goes to disk with the next autosave
   wake?.update(b, dt, L.waterY, 1 - G.world.night * 0.85);
   if (helmsman?.mesh.parent) steerPose(helmsman, dt);
   const rc = L.recovery;
@@ -333,6 +370,7 @@ function deliverBoat() {
   G.boating = null;
   backToTruck();
   UI.toast(`${G.world.lake.recovery.name}: "Nice and clean. We'll run you back to your truck."`, 'money');
+  saveState(G.state);             // at the yard: a reload during the settlement cards delivers it again
   startSettlement();
 }
 
