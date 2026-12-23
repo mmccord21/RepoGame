@@ -3,7 +3,8 @@
 // a T-hangar row, the maintenance shop (Hangar 1), the FBO shack, windsock and beacon.
 //   - populate(seed) parks planes on tie-downs / in hangars and, on a plane job, puts the case plane
 //     here (job.plane.homeField = 'airstrip') where job.plane.parked says (tie-down, T-hangar, shop).
-//   - Check tail numbers on foot; the FBO attendant knows where a tail number lives.
+//   - Check tail numbers on foot on the ramp. A closed T-hangar gives nothing away: learn the bay from
+//     the FBO desk (pretext or a tip), by watching it taxi in, or from the lease records (planerepo).
 //   - Pilot-controlled lighting: after dark the beacon and building lights are on, the runway and
 //     taxiway edge lights only for 15 minutes after a pilot keys the mic (an arriving plane).
 //   - Ambient life: an FBO attendant (7 AM to 7 PM), the occasional pilot at a plane, a mechanic
@@ -19,7 +20,8 @@ import { loadPlane } from '../planemodel.js';
 import { PLANE_COLORS, PLANE_TYPES, makeTailNumber, sighting, learn } from '../jobs.js';
 import { saveState } from '../state.js';
 import * as UI from '../ui.js';
-import { G, mulberry32, fmt, absHours, piloting } from '../game.js';
+import * as Prep from '../prep.js';
+import { G, mulberry32, fmt, absHours, piloting, rng } from '../game.js';
 
 const ID = 'airstrip';
 const NAME = 'Cedar Valley Airfield';
@@ -51,6 +53,7 @@ export const CEDAR = {
 };
 
 const SHOP_HOURS = [7, 17], FBO_HOURS = [7, 19];
+const PRETEXT_CHANCE = 0.55, TIP = 200, TIP_CHANCE = 0.75;   // getting a hangar number out of the FBO desk
 const inHours = (h, [a, b]) => h >= a && h < b;
 
 let field = null;          // static props and runtime handles, built in build()
@@ -314,7 +317,7 @@ function populate(seed) {
     job.plane.homeField = ID;
     const where = job.plane.parked === 'hangar' ? 'bay' : job.plane.parked === 'shop' ? 'shop' : 'tie';
     const pool = spots.filter((s) => s.kind === where);
-    const s = pool[Math.floor(r() * pool.length)];
+    const s = pool[(Math.floor(r() * pool.length) + (job.plane.relocated || 0)) % pool.length];   // a spooked owner parks elsewhere
     const here = !G.planeRepo || (G.planeRepo.isHome(job) && !G.planeRepo.holds(job));
     s.plane = { tail: job.vehicle.tail || job.vehicle.plate, color: job.vehicle.color, model: job.vehicle.model, isTarget: true, away: !here };
     // One look-alike on the ramp, so the tail number matters.
@@ -382,7 +385,8 @@ function footPrompts() {
   const W = G.walker, job = G.state.job, out = [];
   if (!W || W.x < 300) return out;
   for (const s of spots) {
-    if (s.plane?.isTarget && !s.plane.away && job?.confirmed && G.planeRepo) continue;   // found: the plane repo takes it from here
+    // Found (and, behind doors, you know which bay): the plane repo takes it from here.
+    if (s.plane?.isTarget && !s.plane.away && job?.confirmed && G.planeRepo && (s.kind !== 'bay' || job.plane.spotKnown)) continue;
     if (s.kind === 'tie' || (s.kind === 'shop' && shopDoor > 0.6)) {
       const p = s.plane;
       if (!p || p.away) continue;
@@ -410,6 +414,12 @@ function peek(s) {
   const inside = (s.kind === 'shop' ? spots.filter((x) => x.kind === 'shop' && x.plane).map((x) => x.plane) : s.plane ? [s.plane] : []).filter((p) => !p.away);
   if (!inside.length) { UI.toast(`${s.label}: empty. An oil drip pan and a lawn chair.`); return; }
   const target = inside.find((p) => p.isTarget);
+  // A closed T-hangar shows a sliver of wing and no tail number: you only know it's theirs if you know the bay.
+  if (s.kind === 'bay') {
+    if (target && job?.kind === 'plane' && job.plane.spotKnown) return found(s, `tail number ${target.tail}, behind the doors of ${s.label}`);
+    UI.toast(`${s.label}: a plane in there, nose-in. You can't read a tail number through a two-inch gap.`);
+    return;
+  }
   if (target && job?.kind === 'plane') {
     const spot = spots.find((x) => x.plane === target);
     return found(spot, `tail number ${target.tail}, nose-in behind the doors of ${s.label}`);
@@ -458,16 +468,17 @@ function airportTalk(job, place) {
     if (!inHours(h, FBO_HOURS)) { UI.showDialog('FBO door', 'Locked. A sign in the window: "Back at 7 AM. Self-serve fuel 24 hrs. After-hours: key the mic 7 times on CTAF 122.8 for lights."'); return; }
     if (!s) { UI.showDialog('FBO attendant', `"${v.tail}? Not one of ours. Haven't seen it on the ramp all month."`); return; }
     const away = s.plane.away && G.planeRepo?.awayLine(job);
+    if (s.kind === 'bay' && !job.plane.spotKnown) return askForBay(job, s, away);
     if (away) {
-      UI.showDialog('FBO attendant', `"The ${what}, ${v.tail}? It's based here, ${s.label}. ${away} You with the bank?"`);
-      const note = `FBO attendant: ${v.tail} is based at ${NAME} (${s.label}) but was out when you asked (${fmt()}).`;
+      const spot = s.kind === 'tie' ? 'out on the ramp' : `in ${s.label}`;
+      UI.showDialog('FBO attendant', `"The ${what}, ${v.tail}? Doesn't live here anymore, just comes through. Goes ${spot} when it does. ${away} You with the bank?"`);
+      const note = `FBO attendant: ${v.tail} only comes through ${NAME} now, and was out when you asked (${fmt()}).`;
       if (!job.notes.includes(note)) job.notes.push(note);
-      if (s.bay) job.plane.hangar = s.bay;
       saveState(G.state);
       return;
     }
     const where = s.kind === 'tie' ? `It's tied down on the ramp, ${s.label}.`
-      : s.kind === 'bay' ? `${job.debtor.first} rents ${s.label} from us, month to month. Behind on that too, if you're asking.`
+      : s.kind === 'bay' ? `It's in ${s.label}, same as last you asked.`
         : 'It\'s over at Cedar Valley Aero for maintenance. Hangar 1, end of the ramp.';
     UI.showDialog('FBO attendant', `"The ${what}, ${v.tail}? Sure. ${where} You with the bank?"`);
     if (s.bay) job.plane.hangar = s.bay;
@@ -483,8 +494,43 @@ function airportTalk(job, place) {
       ? `"${v.tail}'s in for its annual. And it isn't leaving until somebody pays the bill on it."`
       : `"${v.tail}? Not in my shop. Ask at the FBO, they know every tail number on the field."`);
   } else {
-    UI.showDialog('T-hangars', 'Six bays, all padlocked. Tenants\' names are written on masking tape by the doors.');
+    UI.showDialog('T-hangars', 'Six bays, all padlocked. No names on the doors, just the bay numbers.');
   }
+}
+
+// The desk knows every tenant's bay, and isn't supposed to say.
+function askForBay(job, s, away) {
+  const d = job.debtor, v = job.vehicle;
+  const learnt = (how) => {
+    job.plane.spotKnown = true;
+    job.plane.hangar = s.bay;
+    job.notes.push(`FBO desk (${how}): ${v.tail} goes in ${s.label} (${fmt()}).`);
+    saveState(G.state);
+    UI.showDialog('FBO attendant', `"${s.label}. You didn't get it from me."`);
+  };
+  UI.closeDialog();
+  UI.showCard({
+    title: 'FBO desk',
+    html: `<p>"${v.tail}? ${away ? `${away} ` : ''}When it's here it goes in one of the hangars. Which one, I don't give out. Who's asking?"</p>`,
+    options: [
+      { label: `Say you're ${d.first}'s mechanic (${Math.round(PRETEXT_CHANCE * 100)}% chance)`, act: () => {
+        if (rng() < PRETEXT_CHANCE) return learnt("as the owner's mechanic");
+        job.spooked = (job.spooked || 0) + 1;
+        job.notes.push(`The FBO desk didn't buy the mechanic story and said they'd call ${d.first} (${fmt()}).`);
+        saveState(G.state);
+        UI.showDialog('FBO attendant', `"Funny, ${d.first} never mentioned a new mechanic. Let me just give them a call." You don't wait around.`);
+      } },
+      { label: `Slide $${TIP} across the counter (${Math.round(TIP_CHANCE * 100)}% chance)`, act: () => {
+        if (G.state.money < TIP) return UI.toast(`You don't have $${TIP}.`, 'bad');
+        G.state.money -= TIP;
+        Prep.addCost(job, 'FBO tip', TIP);
+        if (rng() < TIP_CHANCE) return learnt('for a tip');
+        saveState(G.state);
+        UI.showDialog('FBO attendant', '"Appreciate it." The bill disappears. "Still can\'t help you."');
+      } },
+      { label: 'Never mind' },
+    ],
+  });
 }
 
 // ============================================================================================

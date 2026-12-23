@@ -387,7 +387,7 @@ export function renderPhone() {
       h += `<div class="card"><h3>${k.plane ? '🛩 ' : ''}${k.name} ${owned ? '<span class="pill">owned</span>' : ''}</h3><div class="meta">${k.desc}</div>
         ${owned ? '' : `<button data-act="kitBuy" data-arg="${id}" ${s.money < k.price ? 'disabled' : ''}>Buy $${k.price}</button>`}</div>`;
     }
-    for (const f of FUTURE) h += `<div class="card" style="opacity:.55"><h3>🔒 ${f.name}</h3><div class="meta">${f.desc} (${f.rep} rep)</div></div>`;
+    for (const f of FUTURE) if (!f.done?.(s)) h += `<div class="card" style="opacity:.55"><h3>🔒 ${f.name}</h3><div class="meta">${f.desc} (${f.rep} rep)</div></div>`;
   } else if (phoneTab === 'biz') {
     h += renderBiz(s);
   } else if (phoneTab === 'settings') {

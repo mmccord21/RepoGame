@@ -178,7 +178,7 @@ export function generatePlaneJob(world, rng, { tier = 1, client = null, type = n
     schedule: [], spots: {},      // planes don't follow the town car schedule; vehicleLocation() returns null
     leads: listedHome ? [listedHome.id] : [], visited: {}, notes: [], roles: {}, windows: [],
     plateKnown: true, spooked: 0, status: 'active',
-    deadlineDays: tier + 4,       // planes take travel; lenders know it
+    deadlineDays: tier >= 3 ? 5 : 4,   // long enough to catch both of the plane's visits, not much longer
   };
   if (listedHome) learn(job, listedHome.id, "Owner's last known address");
   job.notes.push(`Case opened: ${job.vehicle.desc}, tail number ${tail}. Registered owner ${debtor.name}${listedHome ? `, last known address ${listedHome.name}` : ''}.`);
@@ -193,9 +193,10 @@ function planeKnock(job, world, place, hours, rng) {
       job.spooked++;
       return { speaker: 'Behind the door', text: `"Who's asking?" The porch light goes off. ${d.first} is home, and now ${he(d)} knows somebody is asking about the plane.`, spooked: true };
     }
-    const note = `Neighbor: ${d.first} is "always out at the airport" and gone most weekends.`;
+    const when = job.plane?.hint;               // one of the two days it comes through (planerepo's tracker)
+    const note = `Neighbor: ${d.first} is "always out at the airport"${when ? ` on ${when}` : ''}.`;
     if (!job.notes.includes(note)) job.notes.push(note);
-    return { speaker: 'Neighbor', text: `"${d.first}? Flies that little ${job.vehicle.colorName.toLowerCase()} plane. Gone every weekend, comes back Sunday night sunburned. Couldn't tell you which airport."` };
+    return { speaker: 'Neighbor', text: `"${d.first}? Doesn't keep that little ${job.vehicle.colorName.toLowerCase()} plane around here since the letters started. ${He(d)}'s still out at the airport ${when ? `some ${when}` : 'now and then'}, though."` };
   }
   return { speaker: place.kind === 'home' ? 'Resident' : 'Someone inside', text: pick(rng, [`"A plane? Do I look like I know anybody with a plane?"`, `"Never heard of ${him(d)}."`, `"Try the airport, pal."`]) };
 }

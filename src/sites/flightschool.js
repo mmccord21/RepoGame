@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { Plane, makeRunway as flightRunway, approachInfo, KT, FT, makePlaceholderPlane } from '../flight.js';
 import { makeRunway, makeTaxiway, makeApron, makeTieDown, makeHangar, makeFBO, makeWindsock, makeBeacon, setAirfieldLights } from '../airstripmodels.js';
 import { loadPlane } from '../planemodel.js';
+import { canTakeCheckride, PILOT_GATE } from '../calls.js';
 import { saveState } from '../state.js';
 import * as UI from '../ui.js';
 import { G } from '../game.js';
@@ -67,7 +68,7 @@ export const LESSONS = [
   { id: 'basics', name: 'Lesson 1: Taxi & takeoff', price: 90, desc: 'Taxi out, line up, take off and climb to 300 ft. The instructor brings it home.', steps: ['taxi', 'lineup', 'takeoff', 'climb'], start: 'apron' },
   { id: 'pattern', name: 'Lesson 2: The traffic pattern', price: 150, desc: 'Start on the climb-out. Fly the rectangle around the field and roll out on final.', steps: ['crosswind', 'downwind', 'abeam', 'base', 'final'], start: 'upwind' },
   { id: 'landing', name: 'Lesson 3: Approach & landing', price: 150, desc: 'Start on a short final. Hold the glide path, flare, touch down and stop on the runway.', steps: ['final', 'touchdown', 'rollout'], start: 'final' },
-  { id: 'checkride', name: 'Checkride (pilot certificate)', price: 300, desc: 'The whole flight with an examiner: taxi, takeoff, the pattern and a full-stop landing on the runway. Pass and you are a pilot.', steps: ['taxi', 'lineup', 'takeoff', 'upwind', 'crosswind', 'downwind', 'abeam', 'base', 'final', 'touchdown', 'rollout'], start: 'apron', test: true },
+  { id: 'checkride', name: 'Checkride (pilot certificate)', price: 3000, retake: 300, desc: 'Ground school, flying hours and the examiner. The whole flight: taxi, takeoff, the pattern and a full-stop landing on the runway. Pass and you are a pilot. A retake is only the examiner\'s fee.', steps: ['taxi', 'lineup', 'takeoff', 'upwind', 'crosswind', 'downwind', 'abeam', 'base', 'final', 'touchdown', 'rollout'], start: 'apron', test: true },
 ];
 
 // ---------------- Module state ----------------
@@ -241,14 +242,16 @@ function openDesk() {
   const fs = school();
   const done = (id) => fs.lessons[id] ? ' ✔' : '';
   const cert = s.licenses?.pilot;
-  const rows = LESSONS.map((l) => `<div style="margin:6px 0"><b>${l.name}</b> · $${l.price}${done(l.id)}<br><span class="dim">${l.desc}</span></div>`).join('');
-  const html = `${cert ? certificateHtml() : '<p>"Welcome in! Lessons are pay-as-you-go. The checkride is the whole flight with an examiner; pass it and you\'re a certificated pilot. Plenty of folks go straight to it."</p>'}${rows}
+  const locked = !cert && !canTakeCheckride(s);
+  const rows = LESSONS.map((l) => `<div style="margin:6px 0"><b>${l.name}</b> · $${priceOf(l)}${done(l.id)}<br><span class="dim">${l.desc}</span></div>`).join('');
+  const gate = locked ? `<p class="neg">Checkride: ${gateText()}</p>` : '';
+  const html = `${cert ? certificateHtml() : '<p>"Welcome in! Lessons are pay-as-you-go, anyone can take one. The checkride is different: our insurer wants a working professional, with a rig of their own and a name in the business."</p>'}${gate}${rows}
     <p class="dim">Controls: R/F throttle · W/S pitch · A/D roll (steer on the ground) · Q/E rudder · X/Z flaps · Space brakes · C camera · Backspace ends the flight.</p>`;
   UI.showCard({
     title: 'Westfield Flight School — front desk',
     html,
     options: [
-      ...LESSONS.map((l) => ({ label: `${l.name} ($${l.price})`, act: () => buyLesson(l) })),
+      ...LESSONS.map((l) => ({ label: `${l.name} (${l.test && locked ? 'locked' : `$${priceOf(l)}`})`, act: () => buyLesson(l) })),
       { label: 'Not now' },
     ],
   });
@@ -257,15 +260,25 @@ function openDesk() {
 function buyLesson(def) {
   const s = G.state;
   if (def.test && s.licenses?.pilot) { UI.toast('You already hold a pilot certificate.'); return; }
-  if (s.money < def.price) { UI.toast(`You need $${def.price} for that. ("Come back when the repo money comes in!")`, 'bad'); return; }
-  s.money -= def.price;
+  if (def.test && !canTakeCheckride(s)) { UI.toast(`Checkride: ${gateText()}`, 'bad'); return; }
+  const price = priceOf(def);
+  if (s.money < price) { UI.toast(`You need $${price} for that. ("Come back when the repo money comes in!")`, 'bad'); return; }
+  s.money -= price;
   const fs = school();
-  fs.spent = (fs.spent || 0) + def.price;
+  fs.spent = (fs.spent || 0) + price;
+  if (def.test) fs.enrolled = true;           // the course is paid: a retake is only the examiner's fee
   saveState(s);
   startLesson(def.id);
 }
 
 function school() { return (G.state.flightSchool ||= { lessons: {}, attempts: 0 }); }
+const priceOf = (def) => (def.test && school().enrolled ? def.retake : def.price);
+function gateText() {
+  const s = G.state, need = [];
+  if (!s.upgrades.ownTruck) need.push('your own truck');
+  if (s.rep < PILOT_GATE.rep) need.push(`${PILOT_GATE.rep} rep (you have ${Math.floor(s.rep)})`);
+  return `needs ${need.join(' and ')}.`;
+}
 
 // ---------------- Flying a lesson ----------------
 function startLesson(id) {

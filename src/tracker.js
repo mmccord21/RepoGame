@@ -78,13 +78,98 @@ function makeTail(rng) {
   return 'N' + (100 + Math.floor(rng() * 900)) + L[Math.floor(rng() * L.length)] + L[Math.floor(rng() * L.length)];
 }
 
+// ---------------- The visit routine (the playable case, opts.visit) ----------------
+// The owner keeps the plane at another field and only brings it to `visit` for a short stay on two
+// weekdays. Both come round within the next four days, so the file can always be won; which days and
+// hours is what the history has to tell you. The rest of the week is noise to see past.
+export const VISIT_KINDS = {
+  turnaround: { label: 'mornings', arrive: 9, leave: 15, nights: 0 },    // in mid-morning, gone mid-afternoon
+  overnight: { label: 'evenings', arrive: 17.5, leave: 7, nights: 1 },   // in for the evening, out after breakfast
+};
+
+function planVisits(rng, { home, visit, dest, dowOf, alternate, abroad, hangar }) {
+  const a = 1 + Math.floor(rng() * 2);
+  const b = a === 1 ? 3 + Math.floor(rng() * 2) : 4;
+  const kinds = rng() < 0.5 ? ['overnight', 'turnaround'] : ['turnaround', 'overnight'];
+  const rare = alternate ? Math.floor(rng() * 2) : -1;               // which one is only every other week
+  const halves = (n) => Math.floor(rng() * n) * 0.5;
+  const visits = [a, b].map((day, slot) => {
+    const kind = kinds[slot], K = VISIT_KINDS[kind];
+    return { pattern: 'visit', slot, kind, day, dow: dowOf(day), every: rare === slot ? 'biweekly' : 'weekly',
+      from: home, to: visit, arrive: K.arrive + halves(kind === 'overnight' ? 6 : 4), leave: K.leave + halves(4), nights: K.nights };
+  });
+  // Everything else the plane does has to fit in the weekdays the visits leave free.
+  const used = new Set(visits.flatMap((v) => Array.from({ length: v.nights + 1 }, (_, i) => dowOf(v.day + i))));
+  const free = [0, 1, 2, 3, 4, 5, 6].filter((d) => !used.has(d));
+  let run = [];
+  for (const start of free) {
+    if (free.includes((start + 6) % 7)) continue;
+    const r = [start];
+    while (r.length < 4 && free.includes((r[r.length - 1] + 1) % 7)) r.push((r[r.length - 1] + 1) % 7);
+    if (r.length > run.length) run = r;
+  }
+  const getaway = run.length < 2 ? null : {
+    pattern: 'getaway', every: rng() < 0.55 ? 'biweekly' : 'weekly', phase: rng() < 0.5 ? 0 : 1,
+    dow: run[0], depart: 14 + halves(8), from: home, to: dest, nights: run.length - 1,
+    returnDow: run[run.length - 1], returnAt: 11 + Math.floor(rng() * 5),
+    via: abroad || rng() < 0.55 ? bestFuelStop(dest, home, rng) : null, hangar,
+  };
+  const spare = free.filter((d) => !getaway || !run.includes(d));
+  const biz = !spare.length || rng() >= 0.65 ? null : {
+    pattern: 'business', every: 'weekly', dow: pick(rng, spare), depart: 6.5 + halves(4),
+    from: home, to: nearestCity(home), returnAt: 16 + halves(6),
+  };
+  return { visits, getaway, biz };
+}
+
+const nearestCity = (home) => AIRFIELDS.filter((f) => f.kind === 'city').sort((a, b) => dist(home, a.id) - dist(home, b.id))[0].id;
+
+// "Tuesday evenings": what a neighbor might have noticed.
+export function visitHint(plane) {
+  const visits = plane.routine.filter((r) => r.pattern === 'visit');
+  const v = visits.find((r) => r.every === 'weekly') ?? visits[0];
+  return v ? `${DOW_LONG[v.dow]} ${VISIT_KINDS[v.kind].label}` : null;
+}
+
+/**
+ * The owner gets wind that someone is looking. `at` = absolute case hour. On the ground at `field`:
+ * they come and take it within the hour. Otherwise the next visit moves to late that night (in after
+ * dark, out before dawn), which the history can't tell you; spooked again, they cancel it.
+ * Mutates plane.legs. Returns 'leaving' | 'moved' | 'cancelled' | null (no visit ahead).
+ */
+export function disturbVisit(plane, field, at, rng) {
+  const L = plane.legs;
+  const now = whereIs(plane, 0, at);
+  if (now.state === 'ground' && now.field === field) {
+    const out = L.find((l) => l.from === field && l.dep > at);
+    if (!out) return null;
+    if (out.dep > at + 0.75) { const len = out.arr - out.dep; out.dep = round5(at + 0.75); out.arr = out.dep + len; }
+    return 'leaving';
+  }
+  const inn = L.find((l) => l.to === field && l.dep > at);
+  if (!inn) return null;
+  const out = L.find((l) => l.from === field && l.dep >= inn.arr);
+  const pair = [inn, out].filter(Boolean);
+  const renumber = (legs) => { plane.legs = legs.sort((a, b) => a.dep - b.dep); plane.legs.forEach((l, i) => { l.id = i; }); };
+  if (inn.moved) { renumber(L.filter((l) => !pair.includes(l))); return 'cancelled'; }
+  const air = inn.arr - inn.dep;
+  inn.arr = round5(Math.floor(inn.arr / 24) * 24 + 21.5 + rng() * 2); inn.dep = inn.arr - air; inn.moved = true;
+  if (out) { const len = out.arr - out.dep; out.dep = round5(inn.arr + 5 + rng()); out.arr = out.dep + len; }
+  // Whatever else it would have been doing then doesn't happen.
+  const from = inn.dep - 0.5, to = (out ?? inn).arr + 0.5;
+  renumber(L.filter((l) => pair.includes(l) || l.pattern === 'visit' || l.arr < from || l.dep > to));
+  return 'moved';
+}
+
 // ---------------- Generation ----------------
 
 /**
  * Make a plane with a hidden routine and its legs from day -historyDays to day +horizonDays.
  * opts: tracking ('full'|'partial'), abroad (bool: getaway is out of the country), home (field id),
  *       todayDate (Date for labels; its weekday is day 0's weekday), nowHour (hour of day 0 "now"),
- *       historyDays (30), horizonDays (14), tail.
+ *       historyDays (30), horizonDays (14), tail,
+ *       visit (field id: the plane lives elsewhere and only visits it, see above), alternate (one of the
+ *       two visits is every other week).
  */
 export function generatePlane(rng, opts = {}) {
   const historyDays = opts.historyDays ?? 30;
@@ -97,36 +182,40 @@ export function generatePlane(rng, opts = {}) {
   const abroad = opts.abroad ?? rng() < 0.45;
   const dest = pick(rng, AIRFIELDS.filter((f) => f.kind === 'resort' && !!f.abroad === abroad)).id;
   const hangar = pick(rng, ['A', 'B', 'C', 'D']) + '-' + (1 + Math.floor(rng() * 24));
+
   const dowOf = (d) => (((todayDow + d) % 7) + 7) % 7;
-
-  // Getaway: Thu/Fri out, home Sun/Mon, weekly or every other week, maybe via a cheap-fuel field.
-  const departDow = pick(rng, [4, 5, 5]);
-  const nights = departDow === 4 ? pick(rng, [3, 3, 4]) : pick(rng, [2, 3]);
-  const getaway = {
-    pattern: 'getaway',
-    every: rng() < 0.55 ? 'biweekly' : 'weekly',
-    phase: rng() < 0.5 ? 0 : 1,
-    dow: departDow,
-    depart: 14 + Math.floor(rng() * 4) + (rng() < 0.5 ? 0.5 : 0),
-    from: home, to: dest, nights,
-    returnDow: (departDow + nights) % 7,
-    returnAt: 11 + Math.floor(rng() * 5),
-    via: abroad || rng() < 0.55 ? bestFuelStop(dest, home, rng) : null,
-    hangar,
-  };
-  const routine = [getaway];
-
-  // Business hop: one weekday, out early, back the same evening. Never inside the getaway span.
-  if (rng() < 0.65) {
-    const span = new Set(Array.from({ length: nights + 1 }, (_, i) => (departDow + i) % 7));
-    const days = [1, 2, 3].filter((d) => !span.has(d));
-    routine.push({
-      pattern: 'business', every: 'weekly', dow: pick(rng, days),
-      depart: 6.5 + Math.floor(rng() * 4) * 0.5,
-      from: home, to: AIRFIELDS.filter((f) => f.kind === 'city').sort((a, b) => dist(home, a.id) - dist(home, b.id))[0].id,
-      returnAt: 16 + Math.floor(rng() * 6) * 0.5,
-    });
+  const visit = opts.visit ?? null;
+  let visits = [], getaway = null, biz = null;
+  if (visit) ({ visits, getaway, biz } = planVisits(rng, { home, visit, dest, dowOf, alternate: opts.alternate, abroad, hangar }));
+  else {
+    // Getaway: Thu/Fri out, home Sun/Mon, weekly or every other week, maybe via a cheap-fuel field.
+    const departDow = pick(rng, [4, 5, 5]);
+    const nights = departDow === 4 ? pick(rng, [3, 3, 4]) : pick(rng, [2, 3]);
+    getaway = {
+      pattern: 'getaway',
+      every: rng() < 0.55 ? 'biweekly' : 'weekly',
+      phase: rng() < 0.5 ? 0 : 1,
+      dow: departDow,
+      depart: 14 + Math.floor(rng() * 4) + (rng() < 0.5 ? 0.5 : 0),
+      from: home, to: dest, nights,
+      returnDow: (departDow + nights) % 7,
+      returnAt: 11 + Math.floor(rng() * 5),
+      via: abroad || rng() < 0.55 ? bestFuelStop(dest, home, rng) : null,
+      hangar,
+    };
+    // Business hop: one weekday, out early, back the same evening. Never inside the getaway span.
+    if (rng() < 0.65) {
+      const span = new Set(Array.from({ length: nights + 1 }, (_, i) => (departDow + i) % 7));
+      const days = [1, 2, 3].filter((d) => !span.has(d));
+      biz = {
+        pattern: 'business', every: 'weekly', dow: pick(rng, days),
+        depart: 6.5 + Math.floor(rng() * 4) * 0.5,
+        from: home, to: nearestCity(home),
+        returnAt: 16 + Math.floor(rng() * 6) * 0.5,
+      };
+    }
   }
+  const routine = [...visits, getaway, biz].filter(Boolean);
 
   const legs = [];
   const busy = new Set();
@@ -139,23 +228,30 @@ export function generatePlane(rng, opts = {}) {
   };
 
   const first = -historyDays - 7, last = horizonDays + 7;
+  for (const v of visits) {
+    for (let d = first; d <= last; d++) {
+      if (dowOf(d) !== v.dow || (v.every === 'biweekly' && Math.abs(d - v.day) % 14 !== 0)) continue;
+      addLeg(v.from, v.to, d * 24 + v.arrive - flightHours(v.from, v.to) + jitter(), 'visit').slot = v.slot;
+      addLeg(v.to, v.from, (d + v.nights) * 24 + v.leave + jitter(), 'visit').slot = v.slot;
+      for (let i = 0; i <= v.nights; i++) busy.add(d + i);
+    }
+  }
   let firstMatch = null;
-  for (let d = first; d <= last; d++) {
+  for (let d = first; getaway && d <= last; d++) {
     if (dowOf(d) === getaway.dow) {
       if (firstMatch === null) firstMatch = d;
       const week = Math.round((d - firstMatch) / 7);
       if (getaway.every === 'weekly' || week % 2 === getaway.phase) {
         addLeg(home, dest, d * 24 + getaway.depart + jitter(), 'getaway');
-        const back = (d + nights) * 24 + getaway.returnAt + jitter();
+        const back = (d + getaway.nights) * 24 + getaway.returnAt + jitter();
         if (getaway.via) {
           const l1 = addLeg(dest, getaway.via, back, 'getaway');
           addLeg(getaway.via, home, l1.arr + 0.6 + rng() * 0.4, 'getaway');
         } else addLeg(dest, home, back, 'getaway');
-        for (let i = 0; i <= nights; i++) busy.add(d + i);
+        for (let i = 0; i <= getaway.nights; i++) busy.add(d + i);
       }
     }
   }
-  const biz = routine.find((r) => r.pattern === 'business');
   if (biz) {
     for (let d = first; d <= last; d++) {
       if (dowOf(d) !== biz.dow || busy.has(d)) continue;
@@ -194,14 +290,17 @@ export function generatePlane(rng, opts = {}) {
 // shows up at least once in the 30 days, and at least one leg in the history really is missing.
 function blockLegs(plane, rng) {
   const hist = plane.legs.filter((l) => inHistory(plane, l));
-  const required = new Set(hist.filter((l) => l.pattern !== 'oneoff').map((l) => l.from + '>' + l.to));
+  const key = (l) => `${l.slot ?? ''}:${l.from}>${l.to}`;
+  const need = {};                                   // visits must show twice, so there's a pattern to read
+  for (const l of hist) if (l.pattern !== 'oneoff') need[key(l)] = Math.min(l.pattern === 'visit' ? 2 : 1, (need[key(l)] || 0) + 1);
   for (let tries = 0; tries < 40; tries++) {
     for (const l of plane.legs) {
       const abroad = BY_ID[l.from].abroad || BY_ID[l.to].abroad;
       l.blocked = rng() < (abroad ? 0.35 : 0.2);
     }
-    const seen = new Set(hist.filter((l) => !l.blocked).map((l) => l.from + '>' + l.to));
-    if ([...required].every((k) => seen.has(k)) && hist.some((l) => l.blocked)) return;
+    const seen = {};
+    for (const l of hist) if (!l.blocked) seen[key(l)] = (seen[key(l)] || 0) + 1;
+    if (Object.entries(need).every(([k, n]) => (seen[k] || 0) >= n) && hist.some((l) => l.blocked)) return;
   }
   for (const l of plane.legs) l.blocked = false;                  // fallback: hide only a one-off
   const noise = hist.find((l) => l.pattern === 'oneoff') ?? hist[0];
@@ -316,7 +415,9 @@ export function describeRoutine(plane) {
   const lines = [`${plane.tail}, based at ${plane.home} hangar ${plane.hangar}, tracking ${plane.tracking}.`];
   for (const r of plane.routine) {
     const every = r.every === 'weekly' ? 'Every' : 'Every other';
-    if (r.pattern === 'getaway') {
+    if (r.pattern === 'visit') {
+      lines.push(`${every} ${DOW_LONG[r.dow]}: in at ${r.to} ~${fmtClock(r.arrive)}, out ~${fmtClock(r.leave)}${r.nights ? ' next morning' : ''}.`);
+    } else if (r.pattern === 'getaway') {
       lines.push(`${every} ${DOW_LONG[r.dow]} ~${fmtClock(r.depart)}: ${r.from} -> ${r.to}${BY_ID[r.to].abroad ? ' (abroad)' : ''}; back ${DOW_LONG[r.returnDow]} ~${fmtClock(r.returnAt)}` +
         (r.via ? ` via ${r.via} (fuel $${BY_ID[r.via].fuel.toFixed(2)})` : ' direct') + `.`);
     } else {

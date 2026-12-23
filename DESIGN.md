@@ -106,8 +106,17 @@ plane.routine = [
 plane.tracking = 'partial'   // some legs blocked
 ```
 
+### How the hunt works now (single-engine)
+- The plane lives at another field and only comes through Cedar Valley on **two weekdays**: a mornings turnaround and an evening overnight (tier 2+ may run one of them every other week). It is never there when the file opens. The history shows both, and a neighbor may name one of the days.
+- **In the hangar, you need the bay.** Closed doors show no tail number. Watch it taxi in, work the FBO desk (pretext or a tip), or pull the county lease records from the Case tab ($600, 3 h).
+- **The visit is the window.** Once you start working on the plane, the owner is still due to collect it when the visit ends.
+- **Don't camp.** A committed Cedar Valley window costs only your time, but sitting one out for nothing, or hanging around the field for hours without one, gets noticed.
+- A wrong call elsewhere costs a charter, a car and a motel: typically about a third of the fee, sometimes over half.
+
 ### Owner awareness (expands today's `job.spooked`)
 A case-wide meter. Calling the FBO clumsily, knocking on the debtor's door, or a failed attempt raises it. At high awareness the owner **hides the asset**: moves it to a friend's hangar, flies it out of the country, or removes the battery. That's the show's "they knew we were coming" moment.
+
+*Built for planes:* each time the owner hears something, the next Cedar Valley visit moves to the middle of the night and a different spot; after that it is called off. If they hear while the plane is on the field, they come for it right away.
 
 ### Jurisdiction (the "coming in from Mexico" beat)
 Some assets sit out of reach in another country. You **can't** take them there. You track the asset and wait for it to come back across, then catch it at its first US fuel stop. That's a timing puzzle, not a heist.
@@ -162,7 +171,7 @@ Every career in this business starts small, and the game should too: the first p
 | 1 | Rookie | Cars for Rick (60/40 split) | Town | Knock & ask, hooking, noise *(have)* | — |
 | 2 | Independent | Cars, trucks, motorcycles | Town | Own truck, lenders, LPR, **the call**, **prep sheet** *(have)* | Own truck |
 | 3 | Marine | Bass boats → cabin cruisers | Lake *(have)* + trailered boats at houses | Marina, slips, hot-wire *(have)*; trailer towing | Rep 15 *(have)* |
-| 4 | Pilot | Single-engine props ($60k–$250k) | **Rural airstrip** | **Flight school** (tutorial = license), flight tracker, pre-flight check | Pilot certificate |
+| 4 | Pilot | Single-engine props ($60k–$250k) | **Rural airstrip** | **Flight school** (tutorial = license), flight tracker, pre-flight check | Own truck and rep 25, then the checkride ($3,000; $300 retake) *(have)* |
 | 5 | Aviation pro | Twins, turboprops ($300k–$3M) | **Regional airport + FBO + tower** | Pretexts, radio/tower, hangar rows, fuel planning | Multi-engine rating |
 | 6 | Big leagues | Jets ($2M–$25M), yachts | **Executive jet center**, **coastal yacht club** | Cross-border timing, crews, rivals, liens | Type rating, captain's license |
 
@@ -175,7 +184,7 @@ Licenses are **purchases and trials**: pay for lessons, then pass a flight test 
 Already have: trucks, drivers with skill and wages, dispatch, client trust, daily books.
 
 Add:
-- **Job P&L.** Every case keeps a running cost sheet: airline ticket there, rental car, hotel, fuel bought for the asset, lien payoff, mechanic call-out, ferry permit, storage. Settlement shows *Fee – Costs = Profit*. A jet job can lose money if you guess wrong twice. That's the show's hidden tension.
+- **Job P&L.** Every case keeps a running cost sheet: the charter there ($1.8k–5k), rental car, hotel, fuel bought for the asset, lien payoff, mechanic call-out, ferry permit, storage. Settlement shows *Fee – Costs = Profit*. A jet job can lose money if you guess wrong twice. That's the show's hidden tension.
 - **Negotiation memory.** Lenders remember if you over-asked and failed.
 - **Specialist crew.** Beyond tow drivers, hire a **mechanic**, a **skip tracer** (speeds up registry and social work), a **ferry pilot** (lets you take two plane jobs at once), and a **second pilot** (needed for jets).
 - **Bases.** Rick's lot → your garage → **an office with the computer** (where the call scene happens) → your own **hangar** (cheaper staging, store assets, fewer airline tickets).
@@ -233,13 +242,15 @@ Planned as three waves so several agents can work at once, each on its own git b
 - *(Optional)* **Art**: a single-engine plane hero model and airstrip props (hangars, fuel pump, FBO shack, windsock) in Blender, exported to `public/models/`
 
 *Wave 2, after the refactor lands:*
-- **Rural airstrip site** ✅ built 2026-12-17 (`src/sites/airstrip.js`): Cedar Valley Airfield east of town at the end of Airport Rd (4th Ave continued). Runway 9/27, taxiway, apron with tie-downs and fuel, T-hangars, the Hangar 1 maintenance shop, FBO, windsock, beacon, pilot-controlled lights at night, pattern traffic. A plane job parks its plane here (tie-down, T-hangar or shop, from the condition sheet) and sets `job.plane.homeField`; tail checks on foot, the FBO attendant knows where it is, and someone working late in a hangar can spot you after dark. Taking the plane is Wave 3
-- **Flight school** site ✅ built 2026-12-17 (`src/sites/flightschool.js`): Westfield Flight School west of town at the end of Flight School Rd (4th Ave continued west). Three lessons ($90–150) and the checkride ($300) are bought at the front desk and flown in the `plane` ride mode with step-by-step guidance, rings and a glide-path readout; passing the checkride sets `state.licenses.pilot`, so `canFlyPlanes()` turns on
+- **Rural airstrip site** ✅ built 2026-12-17 (`src/sites/airstrip.js`): Cedar Valley Airfield east of town at the end of Airport Rd (4th Ave continued). Runway 9/27, taxiway, apron with tie-downs and fuel, T-hangars, the Hangar 1 maintenance shop, FBO, windsock, beacon, pilot-controlled lights at night, pattern traffic. A plane job parks its plane here (tie-down, T-hangar or shop, from the condition sheet) and sets `job.plane.homeField`; tail checks on foot, the FBO attendant knows where it is (a hangar number takes a pretext or a tip), and someone working late in a hangar can spot you after dark. Taking the plane is Wave 3
+- **Flight school** site ✅ built 2026-12-17 (`src/sites/flightschool.js`): Westfield Flight School west of town at the end of Flight School Rd (4th Ave continued west). Three lessons ($90–150, open to anyone) and the checkride ($3,000, $300 retake; needs your own truck and 25 rep) are bought at the front desk and flown in the `plane` ride mode with step-by-step guidance, rings and a glide-path readout; passing the checkride sets `state.licenses.pilot`, so `canFlyPlanes()` turns on
 - **Pre-flight checklist** minigame ✅ built 2026-12-17 (`src/preflight.js`, test page `preflight-test.html`): walk around the plane on foot, hold E at each item's marker by zone (cockpit, nose, wings, tail), a clock and noise run while you do it. `startPreflight(job, plane3d)` → `depart()` gives `{ done, skipped, effects, detail, findings, time, noise }`; `plane.applyPreflight(effects, detail)` in `flight.js` makes every skipped item bite (yoke locked at rotation, dead airspeed needle, rope swings and holds it, chocks need a loud burst of power, bent prop, tow-bar prop strike, engine surges, fuel siphoning, lying fuel gauges, oil pressure then engine failure, flat tire)
 
 *Wave 3, one agent:*
 - **First single-engine repo, end to end** ✅ built 2026-12-23 (`src/sites/planerepo.js`; shared flying controls in `src/planeride.js`): call → tracker → travel → airstrip → prep/checklist → takeoff → flight → delivery at Westfield → P&L. Endings: delivered, off-airport landing (lender trucks it), wreck (file lost), trucked by road. A driver brings your truck to the delivery field. Dev-server playtest shortcuts (phone ⚙ tab, `src/sites/playtest.js`) jump to any kind of case.
 - Then the engine decision (§12).
+
+*Ladder and hunt pass* ✅ built 2026-12-23: planes are earned (the §7 gate), the plane has to be caught on a visit (§4), and wrong guesses cost money and time (charter prices, 4–5 day deadlines, a lender travel budget that covers about one trip, fewer lien cases, which have no timing puzzle). Next: play a career from the start and note where it drags or confuses; that decides between Phase D and Phase E.
 
 *Next:* mechanics and playability first, then visuals and gameplay polish. Noted for the polish pass: every plane type uses the high-wing model, and the on-foot camera can clip inside hangar walls.
 

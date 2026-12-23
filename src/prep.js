@@ -117,12 +117,13 @@ Object.assign(PROBLEMS, {
     pro: spec('ferryPermit', 'Ferry permit issued. One direct flight, daylight only.') },
 });
 
-// Travel (DESIGN §8). Planes are rarely where you live: fly in commercially, rent a car, sleep near the field.
+// Travel (DESIGN §8). Planes are rarely where you live: charter out to the field, rent a car, sleep near it.
+// Priced so that a wrong call hurts: one trip is a large slice of a single-engine fee.
 // Costs are tagged 'travel' so a lender who agreed to cover expenses can pay them back.
 export const TRAVEL = {
-  airfare: { label: 'Airline ticket', by: { regional: [140, 260], long: [280, 520], border: [350, 650] } },
-  rental: { label: 'Rental car', perDay: [55, 85] },
-  hotel: { label: 'Hotel', perNight: [90, 160] },
+  airfare: { label: 'Charter flight', by: { regional: [1800, 2600], long: [2800, 4000], border: [3600, 5000] } },
+  rental: { label: 'Rental car', perDay: [120, 180] },
+  hotel: { label: 'Hotel', perNight: [180, 280] },
   storage: { label: 'Storage at the field', perNight: [40, 120] },
 };
 const between = (rng, [a, b]) => Math.round((a + rng() * (b - a)) / 5) * 5;
@@ -173,8 +174,9 @@ export function settleExpenses(job) {
 
 function rollPlaneCase(job, rng) {
   const t = job.tier || 1, c = {}, P = (job.plane ||= {});
-  // Mechanic's lien first: a plane in a repair shop is parked in the shop's hangar.
-  const lien = rng() < 0.18 + 0.07 * t;
+  // Mechanic's lien first: a plane in a repair shop is parked in the shop's hangar. It sits there, so there's
+  // no window to work out: kept uncommon.
+  const lien = rng() < 0.08 + 0.04 * t;
   P.parked = lien ? 'shop' : rng() < 0.55 ? 'hangar' : 'tiedown';
   const indoors = P.parked !== 'tiedown';
   // Where the keys are.

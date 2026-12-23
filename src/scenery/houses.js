@@ -78,26 +78,31 @@ function makeWalls(b, w, d, rnd) {
   // What shows in a window after dark.
   const glow = () => {
     const r = rnd();
-    if (r < 0.4) { const k = 1.0 + rnd() * 0.8; return [k, k * 0.55, k * 0.2, 0]; }
+    if (r < 0.4) { const k = 0.7 + rnd() * 0.55; return [k, k * 0.55, k * 0.2, 0]; }
     if (r < 0.49) return [0.3, 0.5, 1.15, 0.6 + rnd() * 0.4];
     return [0, 0, 0, 0];
   };
   const window = (wall, u, v, ww, wh, { shutters = null } = {}) => {
-    face('glass', wall, u - ww / 2, v - wh / 2, u + ww / 2, v + wh / 2, 0.02, 0x2b3b4c, { glow: glow() });
-    box(wall, u, v + wh / 2 + 0.06, 0.05, ww + 0.24, 0.12, 0.1, TRIM);
-    box(wall, u, v - wh / 2 - 0.05, 0.07, ww + 0.3, 0.1, 0.16, TRIM);
-    for (const k of [-1, 1]) box(wall, u + k * (ww / 2 + 0.05), v, 0.05, 0.1, wh, 0.1, TRIM);
-    box(wall, u, v, 0.035, 0.05, wh, 0.03, TRIM);
-    box(wall, u, v + 0.04, 0.035, ww, 0.05, 0.03, TRIM);
+    face('paint', wall, u - ww / 2 - 0.11, v - wh / 2 - 0.1, u + ww / 2 + 0.11, v + wh / 2 + 0.12, 0.015, TRIM);
+    face('glass', wall, u - ww / 2, v - wh / 2, u + ww / 2, v + wh / 2, 0.03, 0x2b3b4c, { glow: glow() });
     if (shutters != null) {
-      for (const k of [-1, 1]) box(wall, u + k * (ww / 2 + 0.32), v, 0.035, 0.4, wh + 0.14, 0.06, shutters);
+      for (const k of [-1, 1]) {
+        const c = u + k * (ww / 2 + 0.32);
+        face('paint', wall, c - 0.2, v - wh / 2 - 0.07, c + 0.2, v + wh / 2 + 0.07, 0.04, shutters);
+      }
     }
+    b.detail(() => {
+      box(wall, u, v + wh / 2 + 0.06, 0.05, ww + 0.24, 0.12, 0.1, TRIM);
+      box(wall, u, v - wh / 2 - 0.05, 0.07, ww + 0.3, 0.1, 0.16, TRIM);
+      face('paint', wall, u - 0.025, v - wh / 2, u + 0.025, v + wh / 2, 0.045, TRIM);
+      face('paint', wall, u - ww / 2, v + 0.015, u + ww / 2, v + 0.065, 0.046, TRIM);
+    });
   };
   const door = (wall, u, color) => {
     box(wall, u, BASE + 1.1, 0.03, 1.26, 2.26, 0.06, TRIM);
     box(wall, u, BASE + 1.05, 0.06, 1.0, 2.1, 0.06, color);
     face('glass', wall, u - 0.3, BASE + 1.45, u + 0.3, BASE + 1.85, 0.1, 0x2b3b4c, { glow: [0.35, 0.22, 0.1, 0] });
-    box(wall, u + 0.34, BASE + 1.0, 0.12, 0.08, 0.08, 0.06, KNOB);
+    b.detail(() => box(wall, u + 0.34, BASE + 1.0, 0.12, 0.08, 0.08, 0.06, KNOB));
   };
   return { box, face, window, door };
 }
@@ -117,15 +122,17 @@ function porch(b, { w, depth, roof, yWall, yFront, brickPiers }) {
       b.box('paint', x, (BASE + 0.98 + yFront) / 2, zc, 0.22, yFront - BASE - 0.98, 0.22, TRIM);
     } else b.box('paint', x, (BASE + yFront) / 2, zc, 0.18, yFront - BASE, 0.18, TRIM);
   }
-  const rail = (x0, x1, z) => {
-    b.box('paint', (x0 + x1) / 2, BASE + 0.92, z, x1 - x0, 0.09, 0.09, TRIM);
-    for (let x = x0 + 0.12; x < x1 - 0.05; x += 0.2) b.box('paint', x, BASE + 0.47, z, 0.045, 0.86, 0.045, TRIM);
-  };
-  rail(-W + 0.4, -1.4, zc); rail(1.4, W - 0.4, zc);
-  for (const x of [-W + 0.22, W - 0.22]) {
-    b.box('paint', x, BASE + 0.92, zc / 2, 0.09, 0.09, zc, TRIM);
-    for (let z = 0.2; z < zc - 0.2; z += 0.2) b.box('paint', x, BASE + 0.47, z, 0.045, 0.86, 0.045, TRIM);
-  }
+  b.detail(() => {
+    const rail = (x0, x1, z) => {
+      b.box('paint', (x0 + x1) / 2, BASE + 0.92, z, x1 - x0, 0.09, 0.09, TRIM);
+      for (let x = x0 + 0.12; x < x1 - 0.05; x += 0.22) b.slat('paint', x, BASE + 0.47, z, 0.045, 0.86, TRIM);
+    };
+    rail(-W + 0.4, -1.4, zc); rail(1.4, W - 0.4, zc);
+    for (const x of [-W + 0.22, W - 0.22]) {
+      b.box('paint', x, BASE + 0.92, zc / 2, 0.09, 0.09, zc, TRIM);
+      for (let z = 0.2; z < zc - 0.2; z += 0.22) b.box('paint', x, BASE + 0.47, z, 0.045, 0.86, 0.045, TRIM);
+    }
+  });
   const E = W + 0.3;
   slope(b, [-E, yFront, depth + 0.28], [E, yFront, depth + 0.28], [E, yWall, 0], [-E, yWall, 0], roof);
   for (const x of [-E, E]) b.quad2('paint', [x, yFront - 0.14, depth + 0.28], [x, yFront, depth + 0.28], [x, yWall, 0], [x, yWall - 0.14, 0], TRIM);
@@ -146,8 +153,10 @@ function stoop(b, { hood, roof }) {
 
 function chimney(b, x, z, top) {
   b.box('brick', x, top / 2, z, 0.52, top, 1.15, 0xffffff);
-  b.box('paint', x, top + 0.07, z, 0.66, 0.14, 1.3, CONCRETE);
-  b.box('paint', x, top + 0.3, z - 0.2, 0.24, 0.32, 0.24, DARK);
+  b.detail(() => {
+    b.box('paint', x, top + 0.07, z, 0.66, 0.14, 1.3, CONCRETE);
+    b.box('paint', x, top + 0.3, z - 0.2, 0.24, 0.32, 0.24, DARK);
+  });
 }
 
 function dormer(b, W, x, { H, d, rise, roof, wall, glow }) {
@@ -158,9 +167,12 @@ function dormer(b, W, x, { H, d, rise, roof, wall, glow }) {
   gableZ(b, { x, z: zF, y: top, w: 1.4, d: zF - zBack, rise: 0.55, over: 0.14, roof, wall });
   const yc = yBase + 0.6;
   b.quad('glass', [x - 0.42, yc - 0.4, zF + 0.02], [x + 0.42, yc - 0.4, zF + 0.02], [x + 0.42, yc + 0.4, zF + 0.02], [x - 0.42, yc + 0.4, zF + 0.02], 0x2b3b4c, { glow });
-  for (const [bx, by, sx, sy] of [[0, 0.45, 1.04, 0.1], [0, -0.45, 1.04, 0.1], [-0.47, 0, 0.1, 0.8], [0.47, 0, 0.1, 0.8], [0, 0, 0.05, 0.8]]) {
-    b.box('paint', x + bx, yc + by, zF + 0.05, sx, sy, 0.06, TRIM);
-  }
+  b.wall('paint', x - 0.52, x + 0.52, yc - 0.5, yc + 0.5, zF + 0.01, TRIM);
+  b.detail(() => {
+    for (const [bx, by, sx, sy] of [[0, 0.45, 1.04, 0.1], [0, -0.45, 1.04, 0.1], [-0.47, 0, 0.1, 0.8], [0.47, 0, 0.1, 0.8], [0, 0, 0.05, 0.8]]) {
+      b.box('paint', x + bx, yc + by, zF + 0.05, sx, sy, 0.06, TRIM);
+    }
+  });
 }
 
 // ---------------- Whole house ----------------
@@ -234,7 +246,7 @@ export function buildHouse(b, rnd, { style, w, d, wall, roof, garageX }) {
   for (const u of [-w * 0.27, w * 0.27]) { W.window('back', u, 1.9, 1.4, 1.2); if (two) W.window('back', u, 4.6, 1.2, 1.2); }
   W.door('back', 0, TRIM);
   b.box('paint', 0, 0.15, -d - 0.5, 1.6, 0.3, 0.9, CONCRETE);
-  for (const s of [-1, 1]) b.box('paint', s * (w / 2 + 0.08), H / 2 + 0.1, 0.08, 0.09, H - 0.2, 0.09, TRIM);   // downspouts
+  b.detail(() => { for (const s of [-1, 1]) b.box('paint', s * (w / 2 + 0.08), H / 2 + 0.1, 0.08, 0.09, H - 0.2, 0.09, TRIM); });   // downspouts
 
   if (porchDepth) feet.push([-w / 2, w / 2, 0, porchDepth]);
   if (garageX != null) {
@@ -252,6 +264,9 @@ function garage(b, x, wall, roof) {
   b.quad('siding', [x1, 0, z - d], [x0, 0, z - d], [x0, H, z - d], [x1, H, z - d], wall);
   gableZ(b, { x, z, y: H, w, d, rise: 0.95, over: 0.28, roof, wall });
   b.box('paint', x, 1.17, z + 0.02, 3.2, 2.34, 0.06, TRIM);
-  for (let i = 0; i < 4; i++) b.box('paint', x, 0.33 + i * 0.54, z + 0.06, 2.95, 0.48, 0.04, 0xe2ded3);
-  b.box('paint', x, 2.55, z + 0.1, 0.2, 0.16, 0.1, DARK);
+  b.wall('paint', x - 1.48, x + 1.48, 0.09, 2.19, z + 0.055, 0xd6d2c7);
+  b.detail(() => {
+    for (let i = 0; i < 4; i++) b.box('paint', x, 0.33 + i * 0.54, z + 0.07, 2.95, 0.48, 0.04, 0xe2ded3);
+    b.box('paint', x, 2.55, z + 0.1, 0.2, 0.16, 0.1, DARK);
+  });
 }
