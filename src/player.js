@@ -5,10 +5,10 @@ import * as THREE from 'three';
 import { makeTowTruck, makeMarker } from './models.js';
 import { Vehicle } from './vehicle.js';
 import { hasVehicle, makeTowTruckGLB } from './assets.js';
-import { peopleReady, makeCharacter } from './people.js';
+import { peopleReady, makePlayerCharacter } from './people.js';
 import { Walker } from './foot.js';
 import * as UI from './ui.js';
-import { G, keys, mulberry32, piloting } from './game.js';
+import { G, keys, piloting } from './game.js';
 
 // ---------------- Truck ----------------
 let truckMesh, headlamp;
@@ -73,14 +73,18 @@ export function updatePlayer(dt) {
 
 // ---------------- On foot ----------------
 let playerChar = null;
+function ensurePlayer() {
+  if (!playerChar) { playerChar = makePlayerCharacter(); G.scene.add(playerChar.mesh); }
+  playerChar.mesh.visible = true;
+  playerChar.last = null;            // you may have been moved: don't read it as a sprint
+}
 export function toggleOnFoot() {
   const truck = G.truck;
   if (piloting() || G.dialogOpen) return;
   if (G.mode === 'truck') {
     if (Math.abs(truck.speed) > 1) { UI.toast('Stop the truck first.'); return; }
     if (!peopleReady()) { UI.toast('Still loading characters…'); return; }
-    if (!playerChar) { playerChar = makeCharacter(mulberry32(7)); G.scene.add(playerChar.mesh); }
-    playerChar.mesh.visible = true;
+    ensurePlayer();
     const lx = truck.fz, lz = -truck.fx;                      // driver's side (left of heading)
     G.walker = new Walker(playerChar, { x: truck.x + lx * 2.2, z: truck.z + lz * 2.2, rot: truck.rot });
     G.mode = 'foot';
@@ -98,8 +102,7 @@ export function backToTruck() {
 export function stowPlayer() { if (playerChar) playerChar.mesh.visible = false; }
 // Climb out of a site's ride somewhere other than the truck (e.g. shutting a plane down on the ramp).
 export function putOnFoot(x, z, rot) {
-  if (!playerChar) { playerChar = makeCharacter(mulberry32(7)); G.scene.add(playerChar.mesh); }
-  playerChar.mesh.visible = true;
+  ensurePlayer();
   G.walker = new Walker(playerChar, { x, z, rot });
   G.ride = null; G.mode = 'foot';
 }

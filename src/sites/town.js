@@ -11,6 +11,7 @@ import { saveState } from '../state.js';
 import * as UI from '../ui.js';
 import { bakeStatic } from '../bake.js';
 import { peopleReady, makeCharacter } from '../people.js';
+import { groundHeight } from '../characters/ground.js';
 import { hasVehicle, makeCarGLB, makePoliceGLB, buildParkedBatch, loadProp, buildPropBatch } from '../assets.js';
 import { G, keys, rng, mulberry32, fmt } from '../game.js';
 import { hitchPos } from '../player.js';
@@ -471,7 +472,7 @@ function blowCover() {
   G.hook.blown = true;
   const place = t.place || G.world.places[0];
   let mesh, char = null;
-  if (peopleReady()) { char = makeCharacter(rng); mesh = char.mesh; char.play('Run', { fade: 0 }); }
+  if (peopleReady()) { char = makeCharacter(rng, { gender: job.debtor.gender, id: job.debtor.name }); mesh = char.mesh; char.play('Run', { fade: 0 }); }
   else mesh = makePerson({ shirt: 0xffffff, pants: 0x1f3a5f, skin: SKINS[1] });
   mesh.position.set(place.door.x, 0, place.door.z);
   G.scene.add(mesh);
@@ -538,7 +539,7 @@ function updateOwner(dt) {
   const spd = 5.5;
   if (d > 2.5) { o.x += dx / d * spd * dt; o.z += dz / d * spd * dt; }
   o.phase += dt * 10;
-  o.mesh.position.set(o.x, 0, o.z);
+  o.mesh.position.set(o.x, groundHeight(o.x, o.z), o.z);
   o.mesh.rotation.y = Math.atan2(dx, dz);
   if (o.char) { o.char.play(d > 2.5 ? 'Run' : 'Punch_Right', { timeScale: d > 2.5 ? 1.1 : 1 }); o.char.mixer.update(dt); }
   else animateWalk(o.mesh, o.phase, 0.8);

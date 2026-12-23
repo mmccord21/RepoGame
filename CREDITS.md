@@ -28,7 +28,7 @@ Modified for the game by `scripts/build-plane.mjs`: scaled to real size, most co
 - ambientCG (https://ambientcg.com): `RoofingTiles009`.
 
 ## Characters — CC0
-- Quaternius (https://quaternius.com): "Ultimate Modular Men" and "Ultimate Modular Women" packs (townspeople, debtors; walk/run/idle/punch animations).
+- Quaternius (https://quaternius.com): "Ultimate Modular Men" and "Ultimate Modular Women" packs (you, townspeople, debtors; walk/run/idle/wave/punch animations). Changed at load time: parts are mixed between characters, smoothed, merged and recoloured, and the pistol is dropped. Caps, glasses, the radio, keys, jacket lettering and idle poses are ours (`src/characters/`).
 
 ## Libraries
 - three.js — MIT License

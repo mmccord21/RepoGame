@@ -18,7 +18,7 @@ npm run build      # vite build → dist/
 
 There is no linter and no test framework. Verification is:
 - **Run it in the browser** (`.claude/launch.json` defines preview servers, e.g. `repogame` on 5173). `window.G` is exposed for debugging, and `G.debug` has helpers (e.g. `G.debug.ring()` forces an incoming call).
-- **Standalone test pages** served by the same Vite server: `/flight-test.html` (flight model, `src/flighttest.js`), `/airstrip-test.html` (airstrip props + plane viewer), `/tracker-test.html` (flight tracker panel). These are not part of the game.
+- **Standalone test pages** served by the same Vite server: `/flight-test.html` (flight model, `src/flighttest.js`), `/airstrip-test.html` (airstrip props + plane viewer), `/tracker-test.html` (flight tracker panel), `/people-test.html` (player look, crowd variety, poses, walking). These are not part of the game.
 - **Node sanity script** for case data (pure logic, no DOM): `node tools/plane-cases.mjs [count] [seed]` — rolls plane cases and prints `!! FAIL` lines on broken invariants.
 
 Asset pipeline: `node scripts/build-plane.mjs assets/plane/cessna172.glb public/models/plane.glb` rebuilds the plane GLB from the raw download. `assets/` (raw source packs) is git-ignored; the game only serves from `public/`. Add attributions for any new third-party asset to `CREDITS.md`.
@@ -43,6 +43,8 @@ Asset pipeline: `node scripts/build-plane.mjs assets/plane/cessna172.glb public/
 **Pure-logic modules** (`jobs.js`, `calls.js`, `prep.js`, `tracker.js`) have no DOM or three.js so they run under Node (see `tools/plane-cases.mjs`). Keep them that way.
 
 **Planes (Phase C):** `sites/planerepo.js` runs a whole plane case across the airstrip and the flight school field (tracker → prep → pre-flight → flight → settlement). It builds on `flight.js` (arcade flight model; `flightpilot.js` is a scripted pilot), `planeride.js` (the `'plane'` ride mode shared with the flight school), `tracker.js` / `trackerui.js` (flight history and predictions), `preflight.js`, and `planemodel.js` / `airstripmodels.js` (art).
+
+**People:** `people.js` is the API (`makeCharacter`, `makePlayerCharacter`); `src/characters/` mixes the modular Quaternius parts into one skinned mesh per person (`rig.js`, `mesh.js`), with colours and painted details in one shared shader (`material.js`, `looks.js`), hats and kit (`accessories.js`), and idle poses, gaze and stride matching (`character.js`). Crowd habits live in `crowd.js`.
 
 **Scenery:** residential blocks listed in `RESTYLED_BLOCKS` (`world.js`) get detailed houses instead of the instanced boxes; `sites/scenery.js` builds them from `src/scenery/` (`kit.js` geometry builder and canvas textures, `houses.js`, `yard.js`, `street.js`), one mesh per material per block so they frustum-cull. It also drives `sound.js` (WebAudio, no audio files). `trees.js` draws full trees only within the preset's `treeDist` and photographed cards beyond it.
 
