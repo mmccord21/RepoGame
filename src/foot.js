@@ -1,11 +1,14 @@
 // On-foot player: a townsperson model you control with WASD (camera-relative), Shift to run.
 // Walks on land and on the marina docks; can't walk into the water or through buildings.
 
+import { groundHeight } from './characters/ground.js';
+
 export class Walker {
   constructor(char, { x, z, rot }) {
     this.char = char; this.mesh = char.mesh;
     this.x = x; this.z = z; this.y = 0; this.rot = rot; this.speed = 0;
     this.r = 0.35;
+    this.y = groundHeight(x, z);
     char.play('Idle', { fade: 0 });
     this.sync();
   }
@@ -27,12 +30,23 @@ export class Walker {
     this.push(world.colliders);
     const lake = world.lake;
     const onDock = lake?.onDock(this.x, this.z);
-    const wantY = onDock ? lake.dockY : 0;
+    const wantY = onDock ? lake.dockY : groundHeight(this.x, this.z);
     this.y += (wantY - this.y) * Math.min(1, dt * 12);
     const sp = Math.abs(this.speed);
-    this.char.play(sp > 3 ? 'Run' : sp > 0.3 ? 'Walk' : 'Idle');
+    const turning = !!side && sp <= 0.3;                          // shuffle round, don't pivot on glued feet
+    this.char.play(sp > 3 ? 'Run' : sp > 0.3 || turning ? 'Walk' : 'Idle');
+    this.sync();                                                  // first, so the stride matches this move
+    this.glance(dt, sp < 0.05 && !turning);
     this.char.mixer.update(dt);
-    this.sync();
+  }
+
+  // Stand still for a moment and you start looking around.
+  glance(dt, still) {
+    this.idle = still ? (this.idle || 0) + dt : 0;
+    const beat = Math.floor(this.idle / 3.2);
+    if (beat < 1 || beat % 3 === 0) { this.char.gaze = null; return; }
+    const yaw = this.rot + Math.sin(beat * 2.4) * 1.1;
+    this.char.gaze = { x: this.x + Math.sin(yaw) * 6, y: this.y + 1.5, z: this.z + Math.cos(yaw) * 6 };
   }
 
   canStand(x, z, world) {

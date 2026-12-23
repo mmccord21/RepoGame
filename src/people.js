@@ -1,50 +1,49 @@
-// Animated townspeople: Quaternius "Ultimate Modular Men/Women" (CC0), optimized into public/people.
-// Each character is a skinned clone with its own AnimationMixer; clips are shared.
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
-
-const FILES = [
-  'm_Casual_2', 'm_Casual_Hoodie', 'm_Farmer', 'm_Suit', 'm_Worker', 'm_Punk', 'm_Beach',
-  'w_Casual', 'w_Formal', 'w_Suit', 'w_Worker', 'w_Punk',
-];
-const TEMPLATES = [];
+// Townspeople and the player: Quaternius "Ultimate Modular Men/Women" (CC0) from public/people.
+// The parts are mixed into outfits and drawn as one skinned mesh per person; see src/characters/.
+import { loadRigs, RIGS, outfitGeometry, SLOT } from './characters/rig.js';
+import { fitHair, cap, beanie, glasses, toolBelt } from './characters/accessories.js';
+import { randomLook, PLAYER_LOOK } from './characters/looks.js';
+import { Character } from './characters/character.js';
+import { backPrint } from './characters/backprint.js';
 
 export async function loadPeople() {
-  const loader = new GLTFLoader();
-  loader.setMeshoptDecoder(MeshoptDecoder);
-  const results = await Promise.all(FILES.map((f) => loader.loadAsync(`/people/${f}.glb`).catch((e) => {
-    console.warn(`Character ${f} failed to load`, e); return null;
-  })));
-  for (const g of results) {
-    if (!g) continue;
-    g.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-    TEMPLATES.push({ scene: g.scene, clips: Object.fromEntries(g.animations.map((a) => [a.name, a])) });
-  }
+  await loadRigs();
 }
 
-export const peopleReady = () => TEMPLATES.length > 0;
+export const peopleReady = () => !!(RIGS.m && RIGS.w);
 
-// Returns a character controller: { mesh, mixer, play(name, opts) }
-export function makeCharacter(rng) {
-  const t = TEMPLATES[Math.floor(rng() * TEMPLATES.length)];
-  const mesh = skeletonClone(t.scene);
-  const mixer = new THREE.AnimationMixer(mesh);
-  return {
-    mesh, mixer, currentName: null, current: null,
-    play(name, { fade = 0.25, loop = true, timeScale = 1, offset = 0 } = {}) {
-      if (this.currentName === name) return;
-      const clip = t.clips[name] || t.clips.Idle;
-      const a = mixer.clipAction(clip);
-      a.reset();
-      a.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
-      a.clampWhenFinished = !loop;
-      a.timeScale = timeScale;
-      a.time = offset;
-      a.play();
-      if (this.current) a.crossFadeFrom(this.current, fade, false);
-      this.current = a; this.currentName = name;
-    },
-  };
+function outfitFor(rig, spec) {
+  return outfitGeometry(rig, spec, (info) => {
+    const list = [];
+    if (spec.hat === 'cap') list.push(...cap(rig, info, spec.key === 'agent'));
+    if (spec.hat === 'beanie') list.push(...beanie(rig, info));
+    if (spec.glasses) list.push(...glasses(rig, info, spec.glasses === 'dark'));
+    if (spec.key === 'agent') list.push(...toolBelt(rig));
+    return { list, hairFit: spec.hat ? (part) => fitHair(part, info) : null };
+  });
+}
+
+const hash = (text) => {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+};
+
+// Returns a character controller: { mesh, mixer: { update(dt) }, play(name, opts) }.
+// Pass `gender` ('m' | 'f') and `id` (e.g. a debtor's name) to get the same person every time.
+export function makeCharacter(rng, { gender, id } = {}) {
+  const roll = rng();                      // exactly one draw, so the game's own dice don't shift
+  const seed = id ? hash(id) : Math.floor(roll * 4294967296);
+  const look = randomLook(seed, { gender });
+  const rig = RIGS[look.rig];
+  return new Character(rig, outfitFor(rig, look.outfit), look, { seed });
+}
+
+let jacketPrint = null;
+export function makePlayerCharacter() {
+  const look = PLAYER_LOOK;
+  const rig = RIGS[look.rig];
+  const outfit = outfitFor(rig, look.outfit);
+  jacketPrint ||= backPrint(rig, outfit.pieces[1], (slot) => look.puff[slot] || look.puff[SLOT.TOP]);
+  return new Character(rig, outfit, look, { seed: 7, extra: jacketPrint });
 }

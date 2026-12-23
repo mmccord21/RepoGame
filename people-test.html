@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>People test — Hook &amp; Haul</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #202428; font: 13px system-ui, sans-serif; color: #eee; }
+    canvas { display: block; }
+    #bar { position: fixed; left: 8px; top: 8px; display: flex; gap: 6px; }
+    button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid #555; background: #2d3238; color: #eee; cursor: pointer; }
+    #stats { position: fixed; left: 8px; bottom: 8px; white-space: pre; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="bar">
+    <button data-view="player">Player</button>
+    <button data-view="crowd">Crowd</button>
+    <button data-view="poses">Idle poses</button>
+    <button data-view="walk">Walk</button>
+    <button data-view="raw">Source models</button>
+  </div>
+  <div id="stats"></div>
+  <script type="module" src="/src/peopletest.js"></script>
+</body>
+</html>
