@@ -337,6 +337,8 @@ function hashStr(str) {
 const isHomeKind = (k) => k === 'home' || k === 'apartment' || k === 'motel';
 const nightNow = (h) => inHours(h, [23, 6]);
 const marinaOf = (job) => TOWNS[job.town || HOME_TOWN].marina;
+// The marina you're standing at. Each town has its own water, so it may not be the one the boat is on.
+const marinaAt = (place) => Object.values(TOWNS).find((t) => t.marina?.name === place.name).marina;
 const movedOut = (job, place) => job.kind !== 'boat' && job.kind !== 'plane' && job.moved && place.id === job.places.listedHome;
 
 // Is this the debtor's own door, with them behind it?
@@ -355,7 +357,7 @@ function nobodyHome(job, place, hours) {
   if (place.id === 'airstrip-thangars') return { speaker: 'T-hangars', text: 'Six bays, all padlocked. No names on the doors, just the bay numbers.' };
   if (!open || inHours(hours, open)) return null;
   if (place.kind === 'marina') {
-    const M = marinaOf(job), at = (h) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`, piers = M.piers === 3 ? 'A, B and C' : 'A and B';
+    const M = marinaAt(place), at = (h) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`, piers = M.piers === 3 ? 'A, B and C' : 'A and B';
     return { speaker: 'Sign on the door', text: `${M.sign} — open ${at(M.open[0])}–${at(M.open[1])}. Slips are on piers ${piers}. (Nobody's here to ask… but nobody's here to watch, either.)` };
   }
   if (place.kind === 'fbo') return { speaker: 'FBO door', text: 'Locked. A sign in the window: "Back at 7 AM. Self-serve fuel 24 hrs."' };
@@ -388,19 +390,20 @@ export function meet(job, world, place, hours, rng, { day = 0, desk = false } = 
   if (shut) return { nobody: true, ...shut };
   const d = job.debtor, h = hashStr(`${job.seed}:${place.id}`);
   const keeper = job.kind === 'boat' && place.kind === 'marina';
+  const elsewhere = keeper && marinaAt(place) !== marinaOf(job);
   const debtor = !desk && !keeper && debtorHere(job, world, place, hours, rng);
   let temper = Object.keys(TEMPERS)[(h >>> 8) % 4];
   // Old neighbours don't cover for somebody who skipped out on them.
   if (temper === 'protective' && movedOut(job, place)) temper = 'cautious';
   const who = debtor ? 'debtor' : desk ? 'desk' : keeper ? 'keeper' : 'other';
-  const speaker = debtor ? d.name : keeper ? marinaOf(job).keeper : WHO_ANSWERS[place.kind] || 'Someone inside';
+  const speaker = debtor ? d.name : keeper ? marinaAt(place).keeper : WHO_ANSWERS[place.kind] || 'Someone inside';
   const enc = {
-    who, speaker, title: speaker, temper, gender: debtor ? d.gender : (h >>> 4) & 1 ? 'f' : 'm', day, hours,
+    who, speaker, elsewhere, title: speaker, temper, gender: debtor ? d.gender : (h >>> 4) & 1 ? 'f' : 'm', day, hours,
     cue: TEMPERS[temper].cue, greeting: TEMPERS[temper].hello[(h >>> 12) % 2],
   };
   const price = (base) => Math.round(base * (1 + 0.25 * ((job.tier || 1) - 1)) / 5) * 5;
   const leave = { id: 'leave', label: 'Never mind' };
-  const burned = job.doors?.[place.id]?.day === day;
+  const burned = !elsewhere && job.doors?.[place.id]?.day === day;     // both towns' marinas go by 'marina'
 
   if (debtor) {
     enc.cue = `That's ${d.first}. You know the face from the file.`;
@@ -416,7 +419,7 @@ export function meet(job, world, place, hours, rng, { day = 0, desk = false } = 
     ];
     return enc;
   }
-  if (keeper && job.slipKnown) return { ...enc, choices: [{ id: 'ask', label: 'Ask about the slip again' }, leave] };
+  if (keeper && !elsewhere && job.slipKnown) return { ...enc, choices: [{ id: 'ask', label: 'Ask about the slip again' }, leave] };
   // At the airfield the desk only guards what it hasn't already given up; the rest is small talk.
   if (job.kind === 'plane' && !desk && (place.kind === 'fbo' || place.kind === 'hangar')) {
     return { ...enc, field: true, choices: [{ id: 'ask', label: `Ask about ${job.vehicle.plate}` }, leave] };
@@ -695,6 +698,8 @@ function answerDesk(job, place, enc, approach, rng) {
 export function answer(job, world, place, enc, approach, rng) {
   const d = job.debtor, speaker = enc.speaker, t = enc.temper;
   if (approach === 'leave' && enc.who !== 'debtor') return { speaker, text: null, blocked: true, mood: 'shrug' };
+  // the other town's water: nobody at this marina knows the boat, so there's nothing to sell
+  if (enc.elsewhere) return { speaker, text: `"${approach === 'cash' ? 'Keep your money. ' : ''}${job.vehicle.name}? Not in any slip of mine."`, mood: 'shrug' };
   job.visited ||= {};
   let r;
   if (enc.who === 'debtor') r = answerDebtor(job, world, place, enc, approach, rng);
