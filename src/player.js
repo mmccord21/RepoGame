@@ -121,6 +121,7 @@ export function cycleCamera() { camMode = (camMode + 1) % 3; }
 const camPos = new THREE.Vector3();
 const camLook = new THREE.Vector3();
 export function updateCamera(dt, snap = false) {
+  if (G.shot) return G.shot(G.camera);       // a staged shot (someone at the door) holds the camera
   const F = G.focus, camera = G.camera;
   const presets = CAMS[G.mode] || G.sites.find((s) => s.modes?.[G.mode])?.modes[G.mode].cam || CAMS.truck;
   let [dist, height] = presets[camMode];

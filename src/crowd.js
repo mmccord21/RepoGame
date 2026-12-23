@@ -225,7 +225,7 @@ export function animatePeople(t, dt, frameNo) {
   for (const p of G.people) {
     if (!p.char) { p.mesh.rotation.y += Math.sin(t * 0.5 + p.phase) * 0.003; continue; }
     const d = Math.hypot(p.x - camera.position.x, p.z - camera.position.z);
-    const near = d < G.quality.peopleDist;
+    const near = d < G.quality.peopleDist && !p.hide;     // hide: in the way of a doorstep talk
     p.mesh.visible = near;
     if (!near) continue;
     p.char.skin.castShadow = d < SHADOW_DIST;

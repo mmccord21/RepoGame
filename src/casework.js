@@ -2,7 +2,7 @@
 // yard surprises at settlement, knocking on doors, deadlines and the end-of-day books.
 // Site-specific bits go through site hooks (onJobEnd, dropCase, beforeKnock; see src/sites/index.js).
 import { CAR_MODELS } from './models.js';
-import { knock, payoutFor, CLIENTS, learn } from './jobs.js';
+import { meet, answer, inHours, payoutFor, CLIENTS, learn } from './jobs.js';
 import * as Calls from './calls.js';
 import * as Prep from './prep.js';
 import { saveState } from './state.js';
@@ -12,6 +12,7 @@ import { jobWorld, findPlace } from './towns.js';
 import { G, rng, fmt, chasing, populateSites } from './game.js';
 import { backToTruck } from './player.js';
 import { openCall } from './callflow.js';
+import { openDoor, atDoor } from './doorstep.js';
 
 export const carDesc = (job) => `${job.vehicle.colorName.toLowerCase()} ${CAR_MODELS[job.vehicle.model]?.label || job.vehicle.desc}`;
 
@@ -216,27 +217,76 @@ export function resetHook() {
 }
 
 // ---------------- Knocking on doors ----------------
+// Somebody comes to the door (doorstep.js stages it) and you pick an approach (jobs.js plays it out).
+const STANCE = { gossip: 'hips', protective: 'crossed', hustler: 'phone', cautious: null };
+
 export function talkAt(place) {
   const s = G.state, job = s.job;
-  if (place.kind === 'impound') {
-    if (job?.hooked) return;
-    if (!job) openCall(Calls.makeCallJob(G.world, rng, s, { client: 'rick' }), 'inPerson');
-    else UI.showDialog('Big Rick', `"Still looking for ${job.debtor.first}'s ${job.vehicle.model}? Check your leads. Late nights are your friend — people sleep, streets are empty. Can't find where they sleep? Sit on their work at quitting time and follow 'em home. And if they get spooked, check under tarps."`);
+  if (atDoor()) return;
+  if (chasing() || G.hook.active || G.hook.blown) { UI.toast('Not now.'); return; }
+  if (place.kind === 'impound') return talkToRick(place);
+  if (!job) return passerby(place);
+
+  const after = G.sites.map((site) => site.beforeKnock?.(job)).filter(Boolean);
+  const world = jobWorld(job, G.world);
+  const desk = G.sites.some((site) => site.guards?.(job, place));
+  const enc = meet(job, world, place, s.hours, rng, { day: s.day, desk });
+  if (enc.nobody) {                       // a sign or a locked door: nothing to stage
+    UI.showDialog(enc.speaker, enc.text);
+    for (const f of after) f();
+    saveState(s);
     return;
   }
-  if (!job) { UI.showDialog('Resident', '"Can I help you?" (You don\'t have an active case.)'); return; }
-  const before = job.leads.length;
-  const after = G.sites.map((site) => site.beforeKnock?.(job)).filter(Boolean);
-  const r = knock(job, jobWorld(job, G.world), place, s.hours, rng);
-  UI.showDialog(r.speaker, r.text);
-  if (r.tip) { s.money -= r.tip; Prep.addCost(job, 'Tips', r.tip); UI.toast(`−$${r.tip} (tip)`); }
-  for (const f of after) f();
-  if (job.leads.length > before) {
-    const newest = job.leads[job.leads.length - 1];
-    UI.toast(`New lead: ${findPlace(G.world, newest, job.town).label}`);
-    G.waypointId = newest;
-  }
-  saveState(s);
+
+  let visit = null;
+  const choose = (choice) => {
+    if (s.job !== job) return;
+    if (choice.cost > s.money) { UI.toast(`You don't have $${choice.cost}.`, 'bad'); ask(); return; }
+    const before = job.leads.length;
+    const r = answer(job, world, place, enc, choice.id, rng);
+    if (r.tip) {
+      const tag = r.tag || 'Tips';
+      s.money -= r.tip;
+      Prep.addCost(job, tag, r.tip);
+      UI.toast(`−$${r.tip} (${tag.toLowerCase()})`);
+    }
+    if (r.spooked) {
+      job.notes.push(`${r.warned} (${fmt()}).`);
+      UI.toast(`${r.warned}.`, 'bad');
+    }
+    visit.react(r.mood);
+    if (r.text) UI.showDialog(r.speaker, r.text);
+    if (!r.blocked) for (const f of after) f(r.told);
+    if (job.leads.length > before) {
+      const newest = job.leads[job.leads.length - 1];
+      UI.toast(`New lead: ${findPlace(G.world, newest, job.town).label}`);
+      G.waypointId = newest;
+    }
+    saveState(s);
+  };
+  const ask = () => UI.showCard({
+    title: enc.title,
+    html: `<div class="meta">${enc.cue}</div><div class="quote">${enc.greeting}</div>`,
+    options: enc.choices.map((c) => ({ label: c.label, act: () => choose(c) })),
+  });
+  const who = enc.who === 'debtor' ? job.debtor.name : `${job.seed}:${place.id}`;
+  visit = openDoor(place, { id: who, gender: enc.gender, pose: STANCE[enc.temper] }, ask);
+}
+
+// No case file: they still come to the door, they just don't know why you're there.
+function passerby(place) {
+  if (place.open && !inHours(G.state.hours, place.open)) { UI.showDialog('Sign on the door', 'Closed. Nobody around.'); return; }
+  openDoor(place, { id: place.id }, () => UI.showDialog('Resident', '"Can I help you?" (You don\'t have an active case.)'));
+}
+
+// Rick steps out of his office. He has advice on an open case, and work when you have none.
+function talkToRick(place) {
+  const s = G.state, job = s.job;
+  if (job?.hooked) return;
+  openDoor(place, { rick: true, pose: 'hips' }, () => {
+    if (!job) openCall(Calls.makeCallJob(G.world, rng, s, { client: 'rick' }), 'inPerson');
+    else UI.showDialog('Big Rick', `"Still looking for ${job.debtor.first}'s ${job.vehicle.model}? Check your leads. Late nights are your friend — people sleep, streets are empty. Can't find where they sleep? Sit on their work at quitting time and follow 'em home. And if they get spooked, check under tarps."`);
+  });
 }
 
 // The "[E] Knock / Ask around / Talk to Rick" prompt at a door. range: how close you must be.
