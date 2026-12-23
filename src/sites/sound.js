@@ -4,6 +4,7 @@
 // playSound(name), or without importing this: dispatchEvent(new CustomEvent('gamesound', { detail: name })).
 import { G, keys, chasing } from '../game.js';
 import { activePlane } from '../planeride.js';
+import { atDoor } from '../doorstep.js';
 import { groundHeight } from '../characters/ground.js';
 import { playSound, setLoop, hasSound, unlock, settings, updateSettings, soundDebug, clearRecent, meter } from '../sound/engine.js';
 
@@ -48,10 +49,12 @@ export const sound = {
 
 const paused = () => G.phoneOpen || G.mapOpen || G.callOpen || G.cardOpen || G.overlayOpen;
 
-// Knocking: caught on the key press, while the door prompt is still up.
+// Knocking. The door scene (doorstep.js) knocks in time with the hand, so this only covers a door
+// nobody comes to. Caught while the prompt is still up, then judged once the game has answered it.
 function onKey(e) {
   if (e.code !== 'KeyE' || e.repeat || G.dialogOpen || paused()) return;
-  if (G.prompt?.text?.startsWith('[E] Knock')) playSound('knock');
+  if (!G.prompt?.text?.startsWith('[E] Knock')) return;
+  setTimeout(() => { if (!atDoor() && (G.dialogOpen || G.cardOpen)) playSound('knock'); });
 }
 
 // How loud and which side something at (x, z) is: full within `ref` metres, gone by `max`.
