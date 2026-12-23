@@ -12,7 +12,7 @@ import { G, rng, fmt, chasing, populateSites } from './game.js';
 import { backToTruck } from './player.js';
 import { openCall } from './callflow.js';
 
-export const carDesc = (job) => `${job.vehicle.colorName.toLowerCase()} ${CAR_MODELS[job.vehicle.model].label}`;
+export const carDesc = (job) => `${job.vehicle.colorName.toLowerCase()} ${CAR_MODELS[job.vehicle.model]?.label || job.vehicle.desc}`;
 
 // ---------------- Job lifecycle ----------------
 // s.offers now holds files from missed calls (voicemail). Lenders deliver work by phone.
@@ -40,6 +40,12 @@ export function startJob(job) {
     job.notes.push(`Skip-trace hit: utility hookup for ${job.debtor.name} at ${G.placeById[job.places.residence].name}.`);
   }
   s.offers = (s.offers || []).filter((o) => o !== job && o.id !== job.id);
+  // A lender who agreed to advance travel money pays it when you take the file (prep.settleExpenses squares it up).
+  if (job.expenses?.advance && !job.advancePaid) {
+    job.advancePaid = true;
+    s.money += job.expenses.advance;
+    UI.toast(`Travel advance from ${CLIENTS[job.client].name}: +$${job.expenses.advance}`, 'money');
+  }
   job.deadline = s.day + (job.deadlineDays || 3);
   G.waypointId = job.leads[job.leads.length - 1];
   populateSites(job.seed);
@@ -58,14 +64,17 @@ export function endJob(success, { locateFee = false } = {}) {
     s.money += pay; s.earned += pay; s.rep += job.tier; s.jobsDone++;
     s.company.today.income += pay;
     Biz.changeTrust(s, job.client, job.rush ? 2 : 1);
-    const costs = Prep.costTotal(job), fuel = Prep.caseFuel(job, s), profit = pay - costs - fuel;
+    // Travel the lender agreed to cover comes back now (minus any advance you already had).
+    const ex = Prep.settleExpenses(job);
+    if (ex.due) { s.money += ex.due; s.company.today.income += ex.due; }
+    const costs = Prep.costTotal(job), fuel = Prep.caseFuel(job, s), profit = pay - costs - fuel + ex.covered;
     Biz.logBook(s, `Recovered the ${job.vehicle.desc}${job.rush ? ' (RUSH)' : ''}: +$${pay}${costs + fuel ? `, case costs $${costs + fuel}, profit $${profit}` : ''}.`);
     UI.toast(`Repo complete! +$${pay}  +${job.tier} rep`, 'money');
     const boss = job.client === 'rick' ? 'Big Rick' : CLIENTS[job.client].name;
     const line = job.client === 'rick'
       ? `"Nice work. That's $${pay} for you. ${s.rep >= 3 && !s.upgrades.ownTruck ? "You know, you'd make a lot more with your own truck. Check the shop on your phone." : 'Got more when you want it. Check your phone.'}"`
       : `Payment of $${pay} received for the ${job.vehicle.desc}. Thank you for your service.`;
-    UI.showCard({ title: `Case #${String(job.id).replace(/\D/g, '').slice(-4).padStart(4, '0')}: recovered`, html: endCardHtml(job, pay, fuel, profit, boss, line), options: [{ label: 'Close the file' }] });
+    UI.showCard({ title: `Case #${String(job.id).replace(/\D/g, '').slice(-4).padStart(4, '0')}: recovered`, html: endCardHtml(job, pay, fuel, profit, boss, line, ex), options: [{ label: 'Close the file' }] });
   } else if (locateFee && job.confirmed) {
     // You found it but didn't get it in time: the client still pays a locate fee.
     const fee = Math.round(payoutFor(job, s) * 0.2);
@@ -82,6 +91,10 @@ export function endJob(success, { locateFee = false } = {}) {
       Biz.changeTrust(s, job.client, -1);
       UI.toast(`${CLIENTS[job.client].name} remembers you pushed for a bigger fee. Trust −1 more.`, 'bad');
     }
+  }
+  if (!success && job.advancePaid) {   // lose the file and the lender takes the travel advance back
+    s.money -= job.expenses.advance;
+    UI.toast(`${CLIENTS[job.client].name} takes back the travel advance: −$${job.expenses.advance}`, 'bad');
   }
   for (const site of G.sites) site.onJobEnd?.(success);   // e.g. the recovered car goes into the impound lot
   s.job = null;
@@ -100,9 +113,10 @@ export function pullCase(opts) {
 }
 
 // The end card: what you were paid, what the case cost you, what you kept.
-function endCardHtml(job, pay, fuel, profit, boss, line) {
+function endCardHtml(job, pay, fuel, profit, boss, line, ex = {}) {
   const m = Calls.money;
   const rows = [`<tr><td>Fee to you</td><td>${m(pay)}</td></tr>`];
+  if (ex.covered) rows.push(`<tr><td>Travel the lender covers${ex.advance ? ` (incl. ${m(ex.advance)} advance)` : ''}</td><td>${m(ex.covered)}</td></tr>`);
   for (const c of job.costs || []) rows.push(`<tr><td>${c.label}</td><td class="neg">−${m(c.amt)}</td></tr>`);
   if (fuel) rows.push(`<tr><td>Truck fuel (billed tonight)</td><td class="neg">−${m(fuel)}</td></tr>`);
   rows.push(`<tr class="total"><td>Profit</td><td class="${profit >= 0 ? 'pos' : 'neg'}">${profit < 0 ? '−' : ''}${m(Math.abs(profit))}</td></tr>`);
@@ -277,7 +291,8 @@ export function closeBooks() {
 // ---------------- Case deadlines ----------------
 export function checkDeadline() {
   const s = G.state, job = s.job;
-  if (!job || job.hooked || !job.deadline || s.day <= job.deadline) return;
+  if (!job || job.hooked || job.delivered || !job.deadline || s.day <= job.deadline) return;
+  if (G.planeRepo?.inFlight()) return;           // they'll take it if it's already in the air: decided on landing
   const client = job.client === 'rick' ? 'Big Rick' : CLIENTS[job.client].name;
   UI.queueDialog(client, job.confirmed
     ? `"We're pulling the ${job.vehicle.desc} file — you had until Day ${job.deadline}. You did locate it, so we'll cut you a locate fee."`

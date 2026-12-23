@@ -40,11 +40,19 @@
 //   beforeKnock(job)              before a door knock; may return a function to run after it
 //   onJobEnd(success)             the case file is closing (you're already back in the truck)
 //   dropCase()                    the case was pulled: remove the asset from the world
+//   objective(job)                HTML for the HUD objective panel while this site owns the case (first non-null wins)
+//   caseHtml(job)                 extra cards for the phone's Case tab
+//   phoneAction(act, arg)         a phone button (data-act) main.js doesn't handle itself
+//   settingsHtml()                extra cards for the phone's ⚙ tab
 // Places can shape their own crowds too: see crowd.js (offHoursCrowd, witnessSpot).
 // ============================================================================================
 import { town } from './town.js';
 import { lake } from './lake.js';
 import { airstrip } from './airstrip.js';
 import { flightschool } from './flightschool.js';
+import { planerepo } from './planerepo.js';
+import { playtest } from './playtest.js';
 
-export const SITES = [lake, town, airstrip, flightschool];
+// planerepo is not a place: it runs a plane case across the airstrip and the flight school field.
+export const SITES = [lake, town, airstrip, flightschool, planerepo];
+if (import.meta.env?.DEV) SITES.push(playtest);   // phone ⚙ shortcuts while developing

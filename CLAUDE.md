@@ -42,7 +42,9 @@ Asset pipeline: `node scripts/build-plane.mjs assets/plane/cessna172.glb public/
 
 **Pure-logic modules** (`jobs.js`, `calls.js`, `prep.js`, `tracker.js`) have no DOM or three.js so they run under Node (see `tools/plane-cases.mjs`). Keep them that way.
 
-**In-progress plane work (Phase C)** is built as standalone pieces not yet wired into the game: `flight.js` / `flightpilot.js` (arcade flight model), `tracker.js` / `trackerui.js` (flight-history terminal and prediction scoring; its header comment explains how to wire it in), `planemodel.js` and `airstripmodels.js` (art). Wave 3 of the roadmap integrates them.
+**Planes (Phase C):** `sites/planerepo.js` runs a whole plane case across the airstrip and the flight school field (tracker → prep → pre-flight → flight → settlement). It builds on `flight.js` (arcade flight model; `flightpilot.js` is a scripted pilot), `planeride.js` (the `'plane'` ride mode shared with the flight school), `tracker.js` / `trackerui.js` (flight history and predictions), `preflight.js`, and `planemodel.js` / `airstripmodels.js` (art).
+
+**Playtesting:** on the dev server the phone's ⚙ tab has shortcuts (`sites/playtest.js`): money, unlocks, ring a car/boat/plane file, move the truck to a site. They are left out of production builds.
 
 **Persistence:** career save in `localStorage` key `repogame.save.v1` (`state.js`; `loadState` merges over `newState()`, so new fields need a default there). Graphics settings saved separately by `quality.js`.
 

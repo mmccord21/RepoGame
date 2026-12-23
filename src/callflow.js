@@ -31,7 +31,8 @@ export function updateCalls(dt) {
   if (now < s.nextCallAt || !canRing()) return;
   // Busy on a case? Lenders only call if you have a free driver to hand it to.
   if (s.job && !driverFree()) { s.nextCallAt = now + callDelay(); return; }
-  G.call = { job: Calls.makeCallJob(G.world, rng, s), stage: 'ring', ringT: 0 };
+  G.call = { job: Calls.makeCallJob(G.world, rng, s, { kind: G.forceCallKind || null }), stage: 'ring', ringT: 0 };   // G.debug.planeCall()
+  G.forceCallKind = null;
   UI.showRing(G.call.job);
   ringtone(true);
 }
@@ -79,10 +80,11 @@ function callChoices() {
       out.push({ act: 'pct1', label: `Push for ${Calls.pctStr(job.pct + 1)}`, cls: 'ghost' });
       out.push({ act: 'pct2', label: `Push hard: ${Calls.pctStr(job.pct + 2)}`, cls: 'ghost' });
       out.push({ act: 'day', label: 'Ask for an extra day', cls: 'ghost' });
+      if (job.kind === 'plane') out.push({ act: 'expenses', label: 'Keep the rate, ask them to cover travel', cls: 'ghost' });
     }
   }
   const d = Biz.idleDrivers(s)[0], t = Biz.idleTrucks(s)[0];
-  if (s.upgrades.ownTruck && d && t && job.kind !== 'boat') out.push({ act: 'dispatch', label: `Hand it to ${d.name.split(' ')[0]} (${Math.round(Biz.successChance(d, t, job) * 100)}% odds, keeps 35%)`, cls: 'ghost' });
+  if (s.upgrades.ownTruck && d && t && job.kind !== 'boat' && job.kind !== 'plane') out.push({ act: 'dispatch', label: `Hand it to ${d.name.split(' ')[0]} (${Math.round(Biz.successChance(d, t, job) * 100)}% odds, keeps 35%)`, cls: 'ghost' });
   out.push({ act: 'later', label: 'Let me call you back', cls: 'ghost' });
   out.push({ act: 'pass', label: 'Pass on it', cls: 'ghost' });
   return out;
@@ -100,7 +102,7 @@ export function callAction(act) {
     endCall();
     return;
   }
-  if (['pct1', 'pct2', 'day', 'rickCut'].includes(act)) {
+  if (['pct1', 'pct2', 'day', 'rickCut', 'expenses'].includes(act)) {
     const r = Calls.negotiate(job, s, act, rng);
     c.lines.push({ who: 'you', text: r.you }, { who: 'them', text: r.them });
     c.countered = true;

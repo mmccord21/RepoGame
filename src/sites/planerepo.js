@@ -1,0 +1,935 @@
+// The plane repo (DESIGN §11 Phase C, Wave 3): a single-engine case end to end.
+//   call → flight tracker → travel → Cedar Valley Airfield → prep / pre-flight → takeoff → flight →
+//   delivery at Westfield → settlement.
+// Not a place of its own: it rides on the airstrip (src/sites/airstrip.js, where the case plane parks)
+// and the flight school field (src/sites/flightschool.js, the lender's delivery ramp), and plugs into
+// the shared systems through the site hooks (src/sites/index.js). Exposed as G.planeRepo.
+//
+//   Tracker   Every plane case gets a hidden routine (tracker.js generatePlane, seeded by the case)
+//             based at Cedar Valley (QCVA). The plane is on the field only while that routine says it's
+//             on the ground there: getaways, business hops and fuel stops take it away. The Case tab
+//             opens the SKYTRAIL terminal (trackerui.js); a committed prediction is a stakeout:
+//             at Cedar Valley it costs only the hours you sit there; anywhere else you fly commercial
+//             (airline ticket, rental car, hotel on the case P&L) and, if you called it right, the line
+//             guy tells you when it's due home. Abroad you have no authority (no trip).
+//   Prep      On foot at the plane: look it over (the condition sheet), then deal with each problem
+//             with kit, talk, brute force (time + noise) or a specialist; the mechanic's lien and the
+//             paperwork are decisions (prep.js planeChoices). Noise and witnesses fill the shared meter;
+//             full, and somebody calls the owner, who shows up with a deputy if you're still there.
+//   Pre-flight  preflight.js walk-around; Enter climbs in. Skipped items bite in the flight model.
+//   Flight    The shared 'plane' ride mode (planeride.js). Taxi, take off on runway 9, turn back west,
+//             land on Westfield's runway 27 and stop. Self-serve fuel at the pump (G) if you're low.
+//   Delivery  The lender's broker signs for it; a driver brings your truck over (charged to the case);
+//             casework.startSettlement() runs the surprises and the P&L. A wreck loses the file;
+//             an off-airport landing in one piece means the lender trucks it out at your expense.
+import * as THREE from 'three';
+import { Plane, makeRunway, approachInfo, FT } from '../flight.js';
+import { startPreflight } from '../preflight.js';
+import { generatePlane, whereIs, scorePrediction, fieldById, dayLabel, fmtClock, fmtDuration } from '../tracker.js';
+import { openTracker } from '../trackerui.js';
+import * as Prep from '../prep.js';
+import { PLANE_TYPES, CLIENTS } from '../jobs.js';
+import { saveState } from '../state.js';
+import * as UI from '../ui.js';
+import * as Biz from '../company.js';
+import { G, keys, rng, mulberry32, fmt, fmtHour, absHours } from '../game.js';
+import { putOnFoot } from '../player.js';
+import { pullCase, startSettlement, passTime, callSpecialist } from '../casework.js';
+import { CEDAR, caseSpot, homeSpot, airstrip } from './airstrip.js';
+import { WESTFIELD } from './flightschool.js';
+import { enterRide, exitRide, readInput, applyFlightFog, renderHud, kb, flying } from '../planeride.js';
+
+const LOCAL = 'QCVA';                         // Cedar Valley on the tracker map
+const DEG = Math.PI / 180;
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const money = (n) => `$${Math.round(n).toLocaleString()}`;
+const TRUCK_SHUTTLE = 85;                      // a driver brings your truck to the delivery field
+const RAMP_FINE = 1500;
+const PROP_OVERHAUL = 3500;
+const LOW_FUEL_GAL = 1.0;                     // a direct hop to Westfield burns about 1.5 (fuelScale 6)
+const AVGAS = 6.3;                            // $/gal at the Cedar Valley self-serve pump
+const LAND_HDG = WESTFIELD.RWY_HDG;            // land toward -X on Westfield's runway 27
+const WEST_NUMBERS = { x: WESTFIELD.RWY.x + WESTFIELD.RWY.length / 2, z: WESTFIELD.RWY.z };
+
+// ---------------- Runways / ground the repo plane knows ----------------
+const cedarRw = makeRunway({ x: CEDAR.RWY.x, z: CEDAR.RWY.z, heading: Math.PI / 2, length: CEDAR.RWY.length, width: CEDAR.RWY.width, name: 'RWY 9' });
+const westRw = WESTFIELD.runway;
+const inRect = (r, x, z) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
+const atCedar = (x, z) => cedarRw.contains(x, z) || CEDAR.paved.some((r) => inRect(r, x, z));
+const atWestfield = (x, z) => westRw.contains(x, z) || WESTFIELD.paved.some((r) => inRect(r, x, z));
+const groundAt = (x, z) => ({ height: 0, surface: atCedar(x, z) || atWestfield(x, z) ? 'runway' : 'grass' });
+
+// ---------------- Module state ----------------
+let trk = null, trkFor = null;                // the case plane's tracker data (hidden routine)
+let held = null;      // { jobId, p3d, where, plane?, holder?, pf?, pfCols?, flight? } once you start working on it
+let lastHome = null, homeCheckT = 0;
+
+export const planerepo = {
+  id: 'planerepo',
+  name: 'Plane repo',
+
+  init() {
+    G.planeRepo = { isHome, holds, awayLine, inFlight, track: () => track(G.state.job) };
+    addEventListener('keydown', onKey);
+    if (G.debug) Object.assign(G.debug, {
+      // Grant the pilot certificate (what the flight school's checkride does).
+      pilot() { const s = G.state; s.licenses = { ...(s.licenses || {}), pilot: true, pilotDay: s.day, pilotNo: s.licenses?.pilotNo || 'PC-DEBUG' }; saveState(s); return s.licenses; },
+      // Make the next incoming call a plane file and ring now (no case open).
+      planeCall() { G.forceCallKind = 'plane'; G.state.nextCallAt = absHours(); return 'ringing soon'; },
+      // Plane case internals: the hidden routine (answer key), the held plane, the field checks.
+      plane: { get held() { return held; }, track: () => track(G.state.job), routine: () => routineText(), isHome: () => isHome(G.state.job),
+        here() { const j = G.state.job; if (j?.kind !== 'plane') return null; forceHome(j); return caseSpot(); } },
+    });
+  },
+
+  populate() {
+    // The plane in hand survives a re-roll (graphics change); a fresh case (or a reload) starts at the spot.
+    if (held && held.jobId !== G.state?.job?.id) dropHeld();
+    lastHome = null;
+  },
+
+  onClock(dt) {
+    const job = G.state.job;
+    if (!isPlaneJob(job)) return;
+    if (job.delivered && !held && !job.settling && !G.cardOpen) return startSettlement();   // reloaded between the handover and the settlement
+    homeCheckT -= dt;
+    if (homeCheckT <= 0) { homeCheckT = 2; checkPresence(job); checkStakeout(job); }
+    checkOwner(job);
+  },
+
+  updateRide(dt) { if (held?.flight && flying(held.plane)) updateFlight(dt); },
+
+  update(dt, t) {
+    if (!held) return;
+    if (held.pf) updatePreflight(dt);
+    if (held.plane) {
+      const p = held.plane, m = held.p3d;
+      m.setControls?.({ aileron: p.input.roll, elevator: p.input.pitch, rudder: p.input.rudder, flaps: p.flapPos / 3 });
+      m.spinProp?.(p.propSpin);
+      m.update?.(t);
+    }
+    if (held.flight && flying(held.plane)) { applyFlightFog(t); updateHud(); }
+  },
+
+  footPrompts,
+  obstacles() {
+    const p = held?.plane;
+    if (!p || G.mode === 'plane') return [];
+    return [{ x: p.position.x, z: p.position.z, r: 3 }];
+  },
+  waypoint,
+  objective,
+  caseHtml,
+  phoneAction(act) { if (act === 'planeTracker') openTrackerPanel(); },
+  onJobEnd() { dropHeld(); },
+  dropCase() { dropHeld(); },
+};
+
+const isPlaneJob = (job) => job?.kind === 'plane' && (!job.plane?.homeField || job.plane.homeField === 'airstrip');
+function holds(job) { return !!held && !!job && held.jobId === job.id; }
+function inFlight() { return !!held?.flight && !held.flight.over; }
+
+// ============================================================================================
+// Tracker: the hidden routine, presence at Cedar Valley, predictions
+// ============================================================================================
+// The tracker's hangar name follows where the airstrip actually put the plane (it may not have yet).
+function named(t) { const hs = homeSpot(); if (hs) t.hangar = hs.label; return t; }
+
+function track(job) {
+  if (!isPlaneJob(job)) return null;
+  if (trk && trkFor === job.id) return named(trk);
+  const P = job.plane;
+  if (P.day0 == null) { P.day0 = G.state.day; P.hour0 = G.state.hours; }
+  const r = mulberry32((job.seed ^ 0x51c0ffee) >>> 0);
+  const t = generatePlane(r, {
+    home: LOCAL, tail: job.vehicle.tail, nowHour: P.hour0, todayDate: new Date(2026, 11, 16 + P.day0),
+    tracking: (job.tier || 1) >= 2 ? 'partial' : undefined, abroad: !!job.crossBorder,
+  });
+  // A plane held in the shop on a lien hasn't flown in days: its routine stops at the last landing home.
+  if (P.parked === 'shop') {
+    const back = t.legs.filter((l) => l.to === LOCAL && l.arr < P.hour0 - 40).pop();
+    if (back) t.legs = t.legs.filter((l) => l.dep <= back.dep);
+    t.legs.forEach((l, i) => { l.id = i; });
+  }
+  trk = t; trkFor = job.id;
+  return named(t);
+}
+const caseHour = (job) => (G.state.day - job.plane.day0) * 24 + G.state.hours;   // tracker time now
+
+function isHome(job) {
+  const t = track(job);
+  if (!t) return true;
+  const w = whereIs(t, 0, caseHour(job));
+  return w.state === 'ground' && w.field === LOCAL;
+}
+
+// The FBO's answer when it's out: when it left, and nothing about where.
+function awayLine(job) {
+  const t = track(job), now = caseHour(job);
+  const last = t?.legs.filter((l) => l.from === LOCAL && l.dep <= now).pop();
+  if (!last) return 'It\'s not on the field right now.';
+  const d = Math.floor(last.dep / 24) + job.plane.day0, h = last.dep - Math.floor(last.dep / 24) * 24;
+  const when = d === G.state.day ? `today around ${fmtHour(h)}` : d === G.state.day - 1 ? `yesterday around ${fmtHour(h)}` : `Day ${d}, around ${fmtHour(h)}`;
+  return `It went out ${when}. Didn't file anything with us, couldn't tell you where.`;
+}
+
+// The plane comes and goes on its routine: re-park it when that changes (never while you have it).
+function checkPresence(job) {
+  if (holds(job)) return;
+  const home = isHome(job);
+  if (lastHome === null) { lastHome = home; return; }
+  if (home === lastHome) return;
+  lastHome = home;
+  airstrip.populate(job.seed);
+  const F = G.focus;
+  if (F && F.x > 280) {
+    UI.toast(home ? `A ${job.vehicle.colorName.toLowerCase()} plane lands, taxis in and shuts down over by the hangars.` : 'Somebody fires up a plane over by the hangars. It taxis out and takes off.');
+  }
+  if (!home && job.confirmed) job.notes.push(`${job.vehicle.tail} left Cedar Valley (${fmt()}).`);
+}
+
+// For testing: make the routine put it on the field now (G.debug.plane.here()).
+function forceHome(job) {
+  const t = track(job), now = caseHour(job);
+  t.legs = t.legs.filter((l) => l.arr < now || l.dep > now + 12);
+  const w = whereIs(t, 0, now);
+  if (w.state !== 'ground' || w.field !== LOCAL) {
+    const at = Math.max(0, ...t.legs.filter((l) => l.arr < now).map((l) => l.arr)) + 0.1;
+    t.legs.push({ id: t.legs.length, from: w.field || LOCAL, to: LOCAL, dep: at - 1, arr: at, pattern: 'oneoff', blocked: true });
+    t.legs.sort((a, b) => a.dep - b.dep).forEach((l, i) => { l.id = i; });
+  }
+  lastHome = null; airstrip.populate(job.seed);
+}
+
+function routineText() {
+  const t = track(G.state.job);
+  if (!t) return null;
+  return { home: isHome(G.state.job), now: caseHour(G.state.job), legs: t.legs.filter((l) => l.arr > caseHour(G.state.job) - 24).slice(0, 8).map((l) => `${l.from}→${l.to} ${l.dep.toFixed(1)}–${l.arr.toFixed(1)}`) };
+}
+
+// The tracker, seen from today: shift the hidden legs so day 0 is the current game day.
+function trackerView(job) {
+  const t = track(job), cd = G.state.day - job.plane.day0, off = cd * 24;
+  return {
+    ...t,
+    legs: t.legs.map((l) => ({ ...l, dep: l.dep - off, arr: l.arr - off })),
+    nowHour: G.state.hours, todayDow: (t.todayDow + cd) % 7,
+    todayDate: new Date(t.todayDate.getFullYear(), t.todayDate.getMonth(), t.todayDate.getDate() + cd),
+    horizonDays: Math.max(1, Math.min(t.horizonDays, (job.deadline || G.state.day) - G.state.day + 1)),
+  };
+}
+
+function openTrackerPanel() {
+  const job = G.state.job;
+  if (!isPlaneJob(job)) return;
+  UI.closePhone();
+  G.overlayOpen = true;
+  const view = trackerView(job);
+  openTracker(view, { onCommit: (pred) => commit(job, view, pred), onClose: () => { G.overlayOpen = false; } });
+}
+
+function commit(job, view, pred) {
+  const f = fieldById(pred.field), s = G.state, P = job.plane;
+  const cd = G.state.day - P.day0;
+  const casePred = { field: pred.field, day: pred.day + cd, from: pred.from, to: pred.to };
+  const when = `${dayLabel(view, pred.day)} ${fmtClock(pred.from)}–${fmtClock(pred.to)}`;
+  if (f.abroad) {
+    const r = scorePrediction(track(job), casePred);
+    UI.queueDialog('Flight tracker', `${r.note} (Nothing committed.)`);
+    return;
+  }
+  const absStart = (s.day + pred.day - 1) * 24 + pred.from, absEnd = (s.day + pred.day - 1) * 24 + pred.to;
+  P.prediction = { ...casePred, label: `${f.name}, ${when}`, local: f.id === LOCAL };
+  job.notes.push(`Committed a prediction: ${f.id} ${f.name}, ${when} (${fmt()}).`);
+  if (f.id === LOCAL) {
+    P.stakeout = { start: absStart, end: absEnd, checked: false };
+    G.waypointId = 'airstrip-fbo';
+    UI.queueDialog('Stakeout', `Cedar Valley Airfield, ${when}. That's local: drive out on 4th Ave (Airport Rd) and be there for the window. Hold T in the truck to wait.`);
+    saveState(s);
+    return;
+  }
+  // Somewhere else: fly commercial, sit on the ramp for the window, fly home.
+  const r = scorePrediction(track(job), casePred);
+  let spent = 0;
+  spent += Prep.chargeTravel(job, 'airfare');
+  spent += Prep.chargeTravel(job, 'rental', 1);
+  spent += Prep.chargeTravel(job, 'hotel', 1);
+  s.money -= spent;
+  const hours = Math.max(0, absEnd - absHours()) + 3;   // there, the window, the flight back
+  passTime(hours);
+  if (G.state.job !== job) return;              // the file was pulled while you were away
+  let text = `You fly commercial to ${f.name} (${money(spent)} in tickets, a rental and a motel, on the case) and sit on the ramp ${when}. ${r.note}`;
+  if (r.caught) {
+    const next = track(job).legs.find((l) => l.to === LOCAL && l.dep >= casePred.day * 24 + casePred.to - 0.5);
+    text += ` There it is: ${job.vehicle.tail}, with ${job.debtor.first} and friends in the pilot lounge. No way to take it from here quietly.`;
+    if (next) {
+      const d = Math.floor(next.arr / 24) + P.day0, h = next.arr - Math.floor(next.arr / 24) * 24;
+      text += ` But the line guy says it's filed home to Cedar Valley: wheels down about ${fmtHour(h)} on Day ${d}.`;
+      job.notes.push(`At ${f.name}: ${job.vehicle.tail} is filed home to Cedar Valley, landing about ${fmtHour(h)} Day ${d}.`);
+      G.waypointId = 'airstrip-fbo';
+    }
+  } else job.notes.push(`Stakeout at ${f.name} (${when}): ${r.note}`);
+  UI.queueDialog(r.caught ? 'Called it' : 'Wrong field', text);
+  saveState(s);
+}
+
+function checkStakeout(job) {
+  const so = job.plane.stakeout;
+  if (!so || so.checked || absHours() < so.end) return;
+  so.checked = true;
+  const r = scorePrediction(track(job), job.plane.prediction);
+  const there = G.focus && G.focus.x > 280;
+  if (r.caught) job.notes.push(`Stakeout at Cedar Valley paid off: ${r.note}`);
+  else {
+    job.notes.push(`Stakeout at Cedar Valley, ${job.plane.prediction.label}: ${r.note}`);
+    if (there) UI.queueDialog('Stakeout', `Your window's up. ${r.note} That's the day gone.`);
+  }
+  saveState(G.state);
+}
+
+// ============================================================================================
+// On foot at the plane: look it over, prep, pre-flight
+// ============================================================================================
+const SHOP_HOURS = [7, 17];
+const shopOpen = () => G.state.hours >= SHOP_HOURS[0] && G.state.hours < SHOP_HOURS[1];
+
+function footPrompts() {
+  const W = G.walker, job = G.state.job;
+  if (!W || !isPlaneJob(job) || W.x < 300) return [];
+  if (held) {
+    if (held.pf && !held.plane) return [{ d: -10, hold: true, kind: 'preflight', text: 'Pre-flight: hold E at each marker · Enter to climb in and go', getProgress: () => held.pf.progress }];
+    const p = held.plane ? held.plane.position : held.p3d.root.position;
+    let d = Math.hypot(W.x - p.x, W.z - p.z);
+    if (!isOut() && held.spot.door) d = Math.min(d, Math.hypot(W.x - held.spot.door.x, W.z - held.spot.door.z));
+    if (d > 7) return [];
+    return [{ d: d - 2, text: `[E] Work on ${job.vehicle.tail}`, action: openPrep }];
+  }
+  const s = caseSpot();
+  if (!s || !job.confirmed || !s.plane.mesh) return [];
+  if (s.kind === 'tie') {
+    const d = Math.hypot(W.x - s.x, W.z - s.z);
+    return d < 5.5 ? [{ d: d - 1, text: `[E] Look over ${job.vehicle.tail}`, action: () => claim(s) }] : [];
+  }
+  if (s.kind === 'bay') {
+    const d = Math.hypot(W.x - s.door.x, W.z - s.door.z);
+    return d < 4 ? [{ d: d - 1, text: `[E] ${job.vehicle.tail}, nose-in behind the ${s.label} doors — work on it`, action: () => claim(s) }] : [];
+  }
+  // Hangar 1: through the open doors in shop hours, the office door otherwise.
+  const d = Math.min(Math.hypot(W.x - s.x, W.z - s.z), Math.hypot(W.x - s.door.x, W.z - s.door.z));
+  if (d > 6) return [];
+  if (!shopOpen()) return [{ d: d - 1, text: `[E] Hangar 1 is locked — ${job.vehicle.tail} is inside`, action: () => UI.showDialog('Hangar 1', `Locked up for the night. ${job.vehicle.tail} is inside, nose-in. The shop opens at 7 AM.`) }];
+  return [{ d: d - 1, text: `[E] ${job.vehicle.tail} in the shop — talk to the mechanic`, action: () => claim(s) }];
+}
+
+// Start working on it: the plane mesh is ours now (out of the airstrip's parked set).
+function claim(s) {
+  const job = G.state.job, p3d = s.plane.mesh;
+  G.scene.add(p3d.root);              // the parked-planes group has no transform: local = world
+  held = { jobId: job.id, p3d, where: s.kind, spot: s };
+  if (s.kind === 'bay' && job.fixed?.hangared) moveOut();
+  if (s.kind === 'shop' && lienSettled(job)) moveOut();
+  if (!job.inspected) inspect(); else openPrep();
+}
+
+function lienSettled(job) { return !job.twists?.lien || job.twistDone?.lien != null; }
+
+// Out of the hangar onto the ramp, nose toward the apron.
+function moveOut() {
+  if (!held || held.out) return;
+  const s = held.spot, r = held.p3d.root;
+  held.out = true;
+  // Well clear of the doors, so the chase camera behind the tail isn't inside the hangar.
+  if (s.kind === 'bay') { r.position.set(s.door.x, 0, s.door.z - 22); r.rotation.set(0, Math.PI, 0); }
+  else if (s.kind === 'shop') { r.position.set(CEDAR.SHOP_AT.x - 36, 0, CEDAR.SHOP_AT.z); r.rotation.set(0, -Math.PI / 2, 0); }
+}
+
+const isOut = () => held.where === 'tie' || held.out;
+
+// The condition sheet, the first time you get a close look (casework.inspectAsset is car/boat only).
+function inspect() {
+  const job = G.state.job, s = G.state;
+  job.inspected = true;
+  const probs = Prep.openProblems(job);
+  const lines = probs.map((k) => {
+    const p = Prep.PROBLEMS[k];
+    const tool = p.kit.find((id) => Prep.carrying(s, id));
+    const fix = tool ? `✔ ${Prep.kitInfo(tool).name} in the truck.`
+      : p.legal ? '✖ Paperwork. Decide how it leaves: ferry permit, truck it, or fly it anyway.'
+        : p.fuelStop ? '✖ Get fuel before you go: the FBO truck, or taxi to the self-serve pump.'
+          : p.talk ? `✖ No key ring. You could ${p.talk.verb}, or call a specialist.`
+            : p.blocks ? `✖ Nothing in the truck for this. Call a specialist from here.`
+              : `✖ No ${p.kit.map((id) => Prep.kitInfo(id).name.toLowerCase()).join(' or ')}. You'd have to ${p.bruteVerb} (slower, louder).`;
+    return `<li><b>${p.label}.</b> ${p.see}<br><span class="${tool ? 'pos' : 'neg'}">${fix}</span></li>`;
+  });
+  if (job.twists?.lien && held.where === 'shop') lines.unshift(`<li><b>Mechanic's lien.</b> ${job.twists.lien.shop} has the plane and won't release it until the bill is settled.</li>`);
+  job.notes.push(`Looked over ${job.vehicle.tail} (${fmt()}): ${probs.map((k) => Prep.PROBLEMS[k].label.toLowerCase()).join(', ') || 'no problems'}.`);
+  saveState(s);
+  UI.showCard({
+    title: 'Will it even fly?',
+    html: `<div class="meta">${job.vehicle.desc}, ${job.vehicle.tail}. You take a slow walk around it.</div>
+      ${lines.length ? `<ul class="probs">${lines.join('')}</ul>` : '<p>Nothing in your way. Keys in it, tires up, tanks look fine.</p>'}
+      <div class="meta">Then the pre-flight walk-around: anything you skip comes back on the runway.</div>`,
+    options: [{ label: 'Get to work', act: openPrep }, { label: 'Not yet' }],
+  });
+}
+
+// What's left before you can climb in, and what you can do about each.
+function blockers(job) {
+  const out = [];
+  if (held.where === 'shop' && !lienSettled(job)) out.push('lien');
+  for (const k of Prep.openProblems(job)) {
+    const p = Prep.PROBLEMS[k];
+    if (p.legal) { if (job.twistDone?.paperwork == null) out.push(k); continue; }
+    if (k === 'planeFuel') continue;                 // you can go low; the gauge and the pump are your problem
+    if (k === 'propChain' && Prep.carrying(G.state, 'boltCutters')) continue;       // cut it on the walk-around
+    out.push(k);
+  }
+  return out;
+}
+
+function openPrep() {
+  const job = G.state.job, s = G.state;
+  if (!holds(job)) return;
+  if ((held.where === 'bay' && job.fixed.hangared) || (held.where === 'shop' && lienSettled(job))) moveOut();   // however it got fixed (phone too)
+  const opts = [];
+  if (held.where === 'shop' && !lienSettled(job)) opts.push({ label: `Mechanic's lien: ${job.twists.lien.shop} wants ${money(job.twists.lien.amt)}`, act: lienCard });
+  if (Prep.openProblems(job).some((k) => Prep.PROBLEMS[k].legal) && job.twistDone?.paperwork == null) opts.push({ label: 'Paperwork: not legal to fly — decide how it leaves', act: paperworkCard });
+  const problems = Prep.openProblems(job).filter((k) => !Prep.PROBLEMS[k].legal);
+  for (const k of problems) {
+    const p = Prep.PROBLEMS[k];
+    if (k === 'hangared' && held.where !== 'bay') continue;
+    const tool = p.kit.find((id) => Prep.carrying(s, id));
+    if (tool) opts.push({ label: `${p.label}: ${p.kitVerb} (${Prep.kitInfo(tool).name}, ~${Math.round(p.kitTime * 8)} min)`, act: () => fixWith(k, 'kit', tool) });
+    else if (p.talk) opts.push({ label: `${p.label}: ${p.talk.verb} (${Math.round(p.talk.chance * 100)}% chance)`, act: () => fixWith(k, 'talk') });
+    else if (!p.blocks && !p.legal && !p.fuelStop && p.bruteVerb && p.bruteTime) opts.push({ label: `${p.label}: ${p.bruteVerb} (~${Math.round(p.bruteTime * 10)} min, loud)`, act: () => fixWith(k, 'brute') });
+    if (p.pro) opts.push({ label: `${p.label}: call the ${p.pro.who} (${money(p.pro.cost)}, ${p.pro.hours < 1 ? `${Math.round(p.pro.hours * 60)} min` : `${p.pro.hours} h`})`, act: () => fixWith(k, 'pro') });
+  }
+  const block = blockers(job);
+  if (job.plane.extract === 'truck') opts.unshift({ label: 'Load it on the trucking crew\'s flatbed (deliver by road)', act: () => truckIt() });
+  else if (held.plane) opts.unshift({ label: `Climb back into ${job.vehicle.tail}`, act: reboard });
+  else if (!block.length && isOut()) opts.unshift({ label: 'Start the pre-flight walk-around', act: beginPreflight });
+  const shown = [...opts.slice(0, 8), { label: 'Leave it for now' }];
+  const left = block.map((k) => (k === 'lien' ? "the mechanic's lien" : Prep.PROBLEMS[k].label.toLowerCase()));
+  UI.showCard({
+    title: `${job.vehicle.tail}: prep`,
+    html: `<div class="meta">${left.length ? `Before it can go: ${left.join(', ')}.` : isOut() ? 'Nothing stopping you. Walk around it before you climb in.' : 'It has to come out of the hangar first.'}</div>
+      ${exposureLine()}`,
+    options: shown,
+  });
+}
+
+function exposureLine() {
+  const e = exposure();
+  const w = e > 1.4 ? 'People are around: anything loud gets noticed.' : e > 0.7 ? 'A few people around the field.' : 'Quiet out here.';
+  return `<div class="meta">${w}${G.state.job.plane.ownerEta ? ' <span class="neg">Somebody called the owner.</span>' : ''}</div>`;
+}
+
+function fixWith(k, how, tool) {
+  const job = G.state.job, s = G.state, p = Prep.PROBLEMS[k];
+  if (how === 'pro') {
+    if (s.money < p.pro.cost) { UI.toast(`You don't have ${money(p.pro.cost)} for the ${p.pro.who}.`, 'bad'); return; }
+    callSpecialist(k);
+    if (!holds(job)) return;                  // anything that passes time can run the deadline out
+    if (p.pro.exposes) noise(25, `${p.pro.who}: now the FBO has seen you at the plane.`);
+  } else if (how === 'kit') {
+    job.fixed[k] = true;
+    if (tool === 'towBar') job.plane.towed = true;
+    passTime(p.kitTime * 8 / 60);
+    if (!holds(job)) return;
+    job.notes.push(`${p.label}: ${p.kitVerb} with the ${Prep.kitInfo(tool).name.toLowerCase()} (${fmt()}).`);
+    UI.toast(`${p.label}: done.`, 'money');
+    noise(10 * p.kitNoise);
+  } else if (how === 'brute') {
+    job.fixed[k] = true;
+    passTime(p.bruteTime * 10 / 60);
+    if (!holds(job)) return;
+    job.notes.push(`${p.label}: had to ${p.bruteVerb} (${fmt()}).`);
+    UI.toast(`${p.label}: done, the hard way.`);
+    noise(30 * p.bruteNoise, 'That was loud.');
+  } else if (how === 'talk') {
+    if (s.hours < 7 || s.hours >= 19) { UI.showDialog('FBO door', 'Locked until 7 AM. Nobody to talk to.'); return; }
+    passTime(0.25);
+    if (!holds(job)) return;
+    if (rng() < p.talk.chance) {
+      job.fixed[k] = true;
+      job.notes.push(`Talked the FBO desk out of the keys as the owner's mechanic (${fmt()}).`);
+      UI.showDialog('FBO desk', `"${job.debtor.first} sent you? Sure, here." A tagged key ring slides across the counter.`);
+    } else {
+      job.spooked = (job.spooked || 0) + 1;
+      UI.showDialog('FBO desk', `"Hang on, let me just call ${job.debtor.first} and check." ${p.talk.fail}`);
+      ownerCalled(job, 'The FBO desk called the owner about the keys.');
+    }
+  }
+  if (k === 'hangared' && job.fixed[k]) { moveOut(); UI.toast(`${job.vehicle.tail} is out on the ramp.`); }
+  saveState(s);
+  if (!G.dialogOpen) openPrep();
+}
+
+function lienCard() {
+  const job = G.state.job;
+  if (!shopOpen()) { UI.showDialog('Hangar 1', 'The shop is closed. The lien waits for the mechanic: 7 AM.'); return; }
+  const tw = Prep.twistChoices(job, { trust: Biz.trustOf(G.state, job.client) }).find((t) => t.id === 'lien');
+  if (!tw) return;
+  UI.showCard({ title: tw.title, html: `<div>${tw.text}</div>`, options: [...tw.options.map((o, i) => ({ label: o.label, act: () => {
+    applyOption(job, tw, o, i);
+    if (!holds(job)) return;
+    if (lienSettled(job)) { moveOut(); UI.toast(`The shop rolls ${job.vehicle.tail} out onto the ramp.`); }
+    openPrep();
+  } })), { label: 'Not yet' }] });
+}
+
+function paperworkCard() {
+  const job = G.state.job;
+  const tw = Prep.twistChoices(job).find((t) => t.id === 'paperwork');
+  if (!tw) return;
+  UI.showCard({ title: tw.title, html: `<div>${tw.text}</div>`, options: [...tw.options.map((o, i) => ({ label: o.label, act: () => { applyOption(job, tw, o, i); openPrep(); } })), { label: 'Not yet' }] });
+}
+
+// Apply a plane decision (prep.js resolveOption) to the career: money, time, trust, notes.
+function applyOption(job, tw, o, i) {
+  const s = G.state;
+  const r = Prep.resolveOption(job, o, rng);
+  job.twistDone ||= {};
+  job.twistDone[tw.id] = i;
+  s.money += r.money;
+  if (r.trust) Biz.changeTrust(s, job.client, r.trust);
+  if (r.rep) s.rep += r.rep;
+  const hours = r.hours + r.days * 24;
+  if (hours) passTime(hours);
+  if (r.risk) job.plane.risk = r.risk;
+  job.notes.push(r.note);
+  UI.toast(r.note, r.money < 0 ? 'money' : '');
+  saveState(s);
+}
+
+// ---- Noise, witnesses, the owner ----
+function exposure() {
+  const at = held?.plane?.position || held?.p3d.root.position || G.focus;
+  let e = 0.35;
+  for (const p of G.people) {
+    if (!p.place || !String(p.place.id).startsWith('airstrip')) continue;
+    const d = Math.hypot(p.x - at.x, p.z - at.z);
+    if (d < 60) e += 1 - d / 60;
+  }
+  return e;
+}
+function noise(amount, why) {
+  const job = G.state.job;
+  G.hook.alert = Math.min(100, G.hook.alert + amount * exposure());
+  if (why) UI.toast(why, 'bad');
+  if (G.hook.alert >= 90 && !job.plane.ownerEta) ownerCalled(job, 'Somebody on the field noticed you working on the plane and called the owner.');
+}
+function ownerCalled(job, why) {
+  if (job.plane.ownerEta) return;
+  job.plane.ownerEta = absHours() + 0.6;
+  job.spooked = (job.spooked || 0) + 1;
+  job.notes.push(`${why} (${fmt()})`);
+  UI.queueDialog('Trouble', `${why} ${job.debtor.first} lives twenty minutes from the field. Get it in the air, or get out of here.`);
+}
+function checkOwner(job) {
+  const P = job.plane;
+  if (!P.ownerEta || absHours() < P.ownerEta) return;
+  P.ownerEta = null;
+  if (held?.flight?.airborne) return;                 // gone: they watch it climb out
+  const here = G.focus && G.focus.x > 280;
+  if (here || held) {
+    UI.queueDialog(job.debtor.name, `A pickup skids onto the ramp. ${job.debtor.first} gets out with a sheriff's deputy, waving the registration. The deputy tells you to step away from the airplane. The lender pulls the file.`);
+    if (held?.plane && flying(held.plane)) exitRide();
+    pullCase();
+  } else {
+    job.cond.propChain = true; job.fixed.propChain = false;
+    job.notes.push(`${job.debtor.first} came out to the field and chained the prop (${fmt()}).`);
+    UI.toast(`Word is ${job.debtor.first} came out to the field and padlocked a chain through the prop.`, 'bad');
+  }
+  saveState(G.state);
+}
+
+// ---- Pre-flight ----
+function beginPreflight() {
+  const job = G.state.job;
+  if (G.mode !== 'foot') return;
+  held.pf = startPreflight(job, held.p3d, { overlay: document.body });
+  held.pfNoise = 0;
+  held.pfCols = held.pf.colliders();
+  G.world.colliders.push(...held.pfCols);
+  UI.toast('Pre-flight: walk around it. Hold E at each marker. Enter when you\'re ready to climb in.');
+}
+
+function updatePreflight(dt) {
+  const pf = held.pf, W = G.walker, at = held.p3d.root.position;
+  const near = !!W && G.mode === 'foot' && Math.hypot(W.x - at.x, W.z - at.z) < 40;
+  for (const el of document.querySelectorAll('.pf-panel, .pf-prompt, .pf-toast')) el.style.visibility = near ? '' : 'hidden';   // walked (or drove) off
+  if (!near) return;
+  pf.update(dt, { x: W.x, z: W.z, interact: !!keys.KeyE && !G.dialogOpen });
+  if (pf.noise > held.pfNoise) { noise((pf.noise - held.pfNoise) * 60, pf.noise - held.pfNoise > 0.3 ? 'The bolt cutters ring across the ramp.' : null); held.pfNoise = pf.noise; }
+}
+
+function onKey(e) {
+  if (e.code !== 'Enter' || e.repeat || !held?.pf || held.plane || G.mode !== 'foot') return;
+  if (G.phoneOpen || G.mapOpen || G.cardOpen || G.callOpen || G.dialogOpen || G.overlayOpen) return;
+  board();
+}
+
+// ============================================================================================
+// Board, taxi, fly, deliver
+// ============================================================================================
+function board() {
+  const job = G.state.job, s = G.state;
+  const r = held.pf.depart();
+  for (const c of held.pfCols) G.colliderRemove(c);
+  const root = held.p3d.root;
+  const x = root.position.x, z = root.position.z, heading = root.rotation.y;
+  const holder = new THREE.Group();
+  holder.add(root);
+  const plane = new Plane({ mesh: holder, groundAt, runways: [cedarRw, westRw], x, z, heading, engine: false, fuelScale: 6 });
+  root.position.set(0, -plane.spec.gearHeight, 0); root.rotation.set(0, 0, 0);
+  plane.object.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  G.scene.add(plane.object);
+  // What the case sheet says about it physically, whatever the checklist found.
+  if (job.cond.planeFlat && !job.fixed.planeFlat) plane.holds.flatTire = 'left';
+  held.lowFuel = !!job.cond.planeFuel && !job.fixed.planeFuel;
+  if (held.lowFuel) plane.fuel = LOW_FUEL_GAL;
+  if (job.cond.planeBattery && !job.fixed.planeBattery) plane.holds.deadBattery = true;
+  plane.applyPreflight(r.effects, r.detail);
+  held.plane = plane; held.holder = holder; held.result = r;
+  held.flight = { step: 'start', t: 0, airstrip: true, airborne: false, over: false, warned: {} };
+  job.plane.preflight = { done: r.done.length, skipped: r.skipped };
+  job.notes.push(`Pre-flight on ${job.vehicle.tail}: ${r.done.length} done${r.skipped.length ? `, skipped ${r.skipped.join(', ')}` : ', nothing skipped'} (${fmt()}).`);
+  saveState(s);
+  climbIn();
+}
+
+function climbIn() {
+  const job = G.state.job, plane = held.plane, night = G.state.hours < 6.5 || G.state.hours >= 19;
+  // Anything fixed since you last sat in it (kit, specialist, phone, the pump).
+  if (job.fixed.planeBattery) plane.holds.deadBattery = false;
+  if (job.fixed.planeFlat) plane.holds.flatTire = null;
+  if (job.fixed.planeFuel && held.lowFuel) { plane.fuel = plane.spec.fuelMax; held.lowFuel = false; }
+  enterRide(plane, { onBackspace: askAbort, onKey: flightKey });
+  held.p3d.setLights?.(night);
+  const st = plane.startEngine();
+  if (!st.ok) {
+    held.flight.step = 'start';
+    if (plane.propBent) return propDamage(st.reason);
+    if (plane.crashed) return;                 // tow bar: the crash event takes it from here
+    UI.showDialog(G.state.job.vehicle.tail, `${st.reason} Backspace to climb out.`);
+    return;
+  }
+  UI.toast('Engine running. Taxi down to the runway: a little power (R), steer with A/D, brake with Space.');
+  if (held.lowFuel) UI.toast('The tanks are nearly dry: you won\'t make Westfield. Fill up at the self-serve pump (G), or shut down (Backspace) and call the fuel truck.', 'bad');
+  held.flight.step = 'taxi';
+}
+
+function reboard() {
+  if (!held?.plane) return;
+  if (held.flight.propBent) { propDamage('The prop is bent.'); return; }
+  climbIn();
+}
+
+const STEP_TEXT = {
+  start: 'Engine won\'t start. Backspace to climb out.',
+  taxi: 'Taxi south down the taxiway to the runway. Stop at the hold-short line.',
+  lineup: 'Roll onto runway 9 and turn RIGHT (east). Line up on the centerline.',
+  takeoff: 'Full power (hold R). At 55 kt the ROTATE cue lights: ease back (S).',
+  climb: 'Climb straight out to 500 ft.',
+  turn: 'Turn around and fly WEST over town toward Westfield (GPS marker). Hold about 600 ft.',
+  final: 'Line up with Westfield runway 27 and come down the glide path: ~65 kt, flaps (X).',
+  rollout: 'On the ground: brake (Space) and stop on the runway.',
+  done: '',
+};
+
+function updateFlight(dt) {
+  const fl = held.flight, plane = held.plane;
+  if (fl.over) { plane.drainEvents(); return; }
+  plane.update(dt, readInput(dt));
+  fl.t += dt;
+  const s = plane.state();
+  for (const e of plane.drainEvents()) onEvent(e, s);
+  if (fl.over) return;
+  // Buildings are solid: hangars, the FBO, the town.
+  const p = plane.position;
+  if (s.onGround) {
+    // Skip the long invisible walls that keep the truck in town.
+    const blocked = (x, z) => G.world.colliders.some((b) => !b.vehicleOnly && b.maxX - b.minX <= 100 && b.maxZ - b.minZ <= 100
+      && x > b.minX - 2 && x < b.maxX + 2 && z > b.minZ - 2 && z < b.maxZ + 2);
+    if (!blocked(p.x, p.z)) fl.safe = { x: p.x, z: p.z };
+    else if (s.groundSpeed > 9) plane.crash('taxied into a building');
+    else {
+      // A slow bump stops you; a plane has no reverse, so someone drags it back by the tail.
+      const bx = p.x - Math.sin(s.heading) * 6, bz = p.z - Math.cos(s.heading) * 6;
+      const to = blocked(bx, bz) ? fl.safe : { x: bx, z: bz };
+      if (to) { p.x = to.x; p.z = to.z; }
+      plane.velocity.set(0, 0, 0);
+      kb.throttle = 0;
+      UI.toast('Bump. You drag it back by the tail. Easy around things.', 'bad');
+    }
+  } else if (s.agl < 9) {
+    // In the air only the airfields' buildings are solid: the Westfield glide path crosses the edge of town.
+    const hit = (b) => p.x > b.minX - 2 && p.x < b.maxX + 2 && p.z > b.minZ - 2 && p.z < b.maxZ + 2;
+    if (G.world.colliders.some((b) => b.minX > 300 && b.maxX - b.minX <= 100 && !b.vehicleOnly && hit(b))
+      || WESTFIELD.buildingBoxes.some((b) => p.y < b.h + 2 && hit(b))) plane.crash('flew into a building');
+  }
+  if (!fl.warned.far && Math.hypot(p.x - 0, p.z) > 4500) { fl.warned.far = true; UI.toast('You\'re a long way out. Westfield is WEST of town: follow the GPS arrow.', 'bad'); }
+  checkStep(s);
+}
+
+function checkStep(s) {
+  const fl = held.flight, plane = held.plane, p = plane.position;
+  if (fl.step === 'taxi') {
+    if (s.groundSpeed > 13 && !fl.warned.taxi) { fl.warned.taxi = true; UI.toast('Easy: taxi at a walking pace.', 'bad'); }
+    if (s.onGround && (Math.hypot(p.x - CEDAR.hold.x, p.z - CEDAR.hold.z) < 10 || cedarRw.contains(p.x, p.z))) next('lineup');
+  } else if (fl.step === 'lineup') {
+    if (s.onGround && cedarRw.contains(p.x, p.z) && s.groundSpeed < 12) {
+      const east = Math.abs(wrapAngle(s.heading - Math.PI / 2)) < 14 * DEG, west = Math.abs(wrapAngle(s.heading + Math.PI / 2)) < 14 * DEG;
+      const left = east ? CEDAR.RWY.x + CEDAR.RWY.length / 2 - p.x : west ? p.x - (CEDAR.RWY.x - CEDAR.RWY.length / 2) : 0;
+      if ((east || west) && left > 420) next('takeoff', 'Lined up. Runway is clear: go.');
+      else if ((east || west) && !fl.warned.short) { fl.warned.short = true; UI.toast('Not enough runway that way. Turn around.', 'bad'); }
+    }
+  } else if (fl.step === 'climb') {
+    const turning = Math.abs(wrapAngle(s.heading - LAND_HDG)) < 80 * DEG;   // already heading back west
+    if (s.agl > 450 / FT || (turning && s.agl > 40)) next('turn', 'Good climb. Now bring it around to the west.');
+  } else if (fl.step === 'turn') {
+    const ap = approachInfo(plane, westRw, { landingHeading: LAND_HDG });
+    if (ap.dist > 0 && ap.dist < 2400 && Math.abs(wrapAngle(s.heading - LAND_HDG)) < 50 * DEG) next('final', 'Westfield in sight. Runway 27, straight in.');
+  }
+}
+
+function next(step, note) {
+  held.flight.step = step;
+  if (note) UI.toast(note, 'money');
+}
+
+function onEvent(e, s) {
+  const fl = held.flight, job = G.state.job, p = held.plane.position;
+  if (e.type === 'crash') return crashed(e.cause);
+  if (e.type === 'preflight') {
+    const ev = held.result.events.find((x) => x.effect === e.effect);
+    if (ev) UI.toast(ev.text, 'bad');
+    if (e.effect === 'chocked' || e.noise) noise(45, null);
+    if (e.effect === 'propChained') held.flight.propBent = true;
+  }
+  if (e.type === 'held' && fl.t - (fl.heldT ?? -99) > 6) { fl.heldT = fl.t; UI.toast(e.reasons[0] || 'It won\'t move.', 'bad'); }
+  if (e.type === 'stall' && fl.t - (fl.stallT ?? -99) > 5) { fl.stallT = fl.t; UI.toast('STALL! Push forward (W) and add power (R).', 'bad'); }
+  if (e.type === 'engine-out') UI.toast(e.cause === 'oil' ? 'The engine seizes. No oil pressure. Glide it down.' : 'The engine quits. Out of fuel. Glide it down.', 'bad');
+  if (e.type === 'liftoff') {
+    if (!fl.airborne) {
+      fl.airborne = true;
+      job.plane.ownerEta = null;
+      held.pf?.dispose(); held.pf = null;
+      job.notes.push(`Wheels up in ${job.vehicle.tail} from Cedar Valley (${fmt()}).`);
+      if (job.plane.ferry?.daylightOnly && (G.state.hours < 6.5 || G.state.hours >= 19)) job.plane.risk = 'rampCheck';
+    }
+    if (fl.step === 'takeoff' || fl.step === 'lineup' || fl.step === 'taxi') next('climb', 'Positive rate. You\'ve got it.');
+  }
+  if (e.type === 'touchdown' && fl.airborne) {
+    if (atWestfield(p.x, p.z)) next('rollout', `Down at Westfield. ${Math.round(e.vs * FT * 60)} fpm.`);
+    else if (!atCedar(p.x, p.z)) UI.toast('Off-airport landing! Stop it straight.', 'bad');
+  }
+  if (e.type === 'stopped' && fl.airborne) {
+    if (atWestfield(p.x, p.z)) return delivered();
+    if (!atCedar(p.x, p.z)) return offField();
+    UI.toast('Back on the ground at Cedar Valley. Take off again when you\'re ready.');
+    fl.step = 'lineup';
+  }
+}
+
+function flightKey(code) {
+  const plane = held?.plane;
+  if (!plane || code !== 'KeyG') return;
+  const s = plane.state();
+  if (!s.onGround || s.groundSpeed > 0.5 || Math.hypot(plane.position.x - CEDAR.FUEL_AT.x, plane.position.z - CEDAR.FUEL_AT.z) > 10) return;
+  const job = G.state.job, gal = plane.spec.fuelMax - plane.fuel;
+  if (gal < 1) { UI.toast('Tanks are full.'); return; }
+  const cost = Math.round(gal * AVGAS);
+  G.state.money -= cost;
+  Prep.addCost(job, 'Avgas (self-serve pump)', cost);
+  plane.fuel = plane.spec.fuelMax;
+  job.fixed.planeFuel = true;
+  passTime(0.2);
+  UI.toast(`Filled up: ${gal.toFixed(1)} gal of avgas, ${money(cost)}.`, 'money');
+}
+
+function askAbort() {
+  const plane = held?.plane;
+  if (!plane || held.flight.over) return;
+  if (!plane.onGround) { UI.toast('You\'re flying. Land it: Westfield is the lender\'s field.', 'bad'); return; }
+  if (plane.crashed) return;
+  UI.showCard({ title: 'Shut it down?', html: '<p>Pull the mixture, climb out and leave it where it sits. You can climb back in.</p>',
+    options: [{ label: 'Keep going' }, { label: 'Shut down and climb out', act: climbOut }] });
+}
+
+function climbOut() {
+  const plane = held.plane;
+  held.pf?.dispose(); held.pf = null;
+  plane.stopEngine(); plane.velocity.set(0, 0, 0);
+  exitRide();
+  const lx = Math.cos(plane.heading), lz = -Math.sin(plane.heading);
+  putOnFoot(plane.position.x + lx * 2.2, plane.position.z + lz * 2.2, plane.heading);
+  if (held.flight.step !== 'start') held.flight.step = 'taxi';
+}
+
+function updateHud() {
+  const fl = held.flight, plane = held.plane, job = G.state.job;
+  let extra = '';
+  const s = plane.state();
+  if (fl.step === 'takeoff' && s.rotateCue) extra = '<span style="color:#37d67a;font-weight:700">ROTATE — ease back (S)</span>';
+  if (fl.step === 'final' || fl.step === 'turn') {
+    const ap = approachInfo(plane, westRw, { landingHeading: LAND_HDG });
+    if (ap.dist > 0 && fl.step === 'final') {
+      const gs = ap.gs > 0.7 ? 'HIGH — less power / nose down' : ap.gs < -0.7 ? 'LOW — add power' : 'ON GLIDE PATH';
+      const loc = ap.loc > 0.7 ? 'runway is to your RIGHT' : ap.loc < -0.7 ? 'runway is to your LEFT' : 'lined up';
+      extra = `<span style="color:${Math.abs(ap.gs) < 0.7 ? '#37d67a' : '#ffcc4d'}">${gs}</span> · ${loc} · ${Math.round(ap.dist)} m to the numbers`;
+    } else extra = `Westfield RWY 27 · ${Math.round(Math.hypot(plane.position.x - WEST_NUMBERS.x, plane.position.z - WEST_NUMBERS.z))} m`;
+  }
+  if (s.onGround && Math.hypot(plane.position.x - CEDAR.FUEL_AT.x, plane.position.z - CEDAR.FUEL_AT.z) < 10 && plane.fuel < plane.spec.fuelMax - 1) {
+    extra = s.groundSpeed < 0.5 ? '<b>G</b>: fill up at the self-serve pump' : 'Self-serve fuel pump: stop here and press G';
+  }
+  if (job.plane.ownerEta && !fl.airborne) extra = `<span style="color:#ff5a4a;font-weight:700">OWNER ON THE WAY — ~${Math.max(0, Math.round((job.plane.ownerEta - absHours()) * 60))} min</span> · ${extra}`;
+  renderHud(plane, { title: `Repo flight · ${job.vehicle.tail}`, right: 'TO: WESTFIELD', text: STEP_TEXT[fl.step] || '', extra, fuel: true,
+    footer: 'R/F throttle · W/S pitch · A/D roll / steer · Q/E rudder · X/Z flaps · Space brakes · C camera · Backspace shut down (on the ground)' });
+}
+
+function waypoint() {
+  const job = G.state.job;
+  if (!held || !isPlaneJob(job)) return null;
+  const fl = held.flight;
+  if (!fl || !flying(held.plane)) {
+    if (G.waypointId && G.waypointId !== 'airstrip-fbo') return null;   // don't override a GPS you picked (the yard, for kit)
+    const p = held.plane ? held.plane.position : held.p3d.root.position;
+    return { x: p.x, z: p.z, name: job.vehicle.tail };
+  }
+  if (fl.step === 'taxi') return { ...CEDAR.hold, name: 'Hold short, RWY 9' };
+  if (fl.step === 'lineup' || fl.step === 'takeoff') return { x: CEDAR.RWY.x + 200, z: CEDAR.RWY.z, name: 'Cedar Valley RWY 9' };
+  return { ...WEST_NUMBERS, name: 'Westfield RWY 27' };
+}
+
+// ---- Endings ----
+function delivered() {
+  const fl = held.flight, job = G.state.job, s = G.state;
+  if (fl.over) return;
+  fl.over = true;
+  job.delivered = true;                      // handed over: the deadline no longer applies
+  held.plane.stopEngine();
+  const c = CLIENTS[job.client];
+  // Your truck is still at Cedar Valley: a driver brings it over.
+  s.money -= TRUCK_SHUTTLE;
+  Prep.addCost(job, 'Driver: truck from Cedar Valley to Westfield', TRUCK_SHUTTLE);
+  const L = WESTFIELD.lot, truck = G.truck;
+  truck.x = L.x; truck.z = L.z; truck.rot = L.rot; truck.speed = 0; truck.sync?.();
+  job.notes.push(`Delivered ${job.vehicle.tail} to ${c.name}'s broker at Westfield (${fmt()}).`);
+  const lines = [`${c.contact} from ${c.name} walks out to the plane with a clipboard and a ramp agent. "${job.vehicle.tail}. Logbooks? Keys? Good."`];
+  // Flew it without paperwork (or a ferry permit at night): sometimes there's a ramp check.
+  if (job.plane.risk === 'rampCheck' && rng() < 0.5) {
+    s.money -= RAMP_FINE;
+    Prep.addCost(job, 'Ramp check fine (no paperwork)', RAMP_FINE);
+    Biz.changeTrust(s, job.client, -1);
+    lines.push(`An inspector who happened to be on the field asks for the airworthiness paperwork. ${money(RAMP_FINE)} fine, and ${c.name} is not amused.`);
+  }
+  lines.push(`Your truck is waiting in the school lot: a driver brought it over (${money(TRUCK_SHUTTLE)}).`);
+  saveState(s);
+  UI.showCard({ title: `${job.vehicle.tail}: on the lender's ramp`, html: lines.map((l) => `<p>${l}</p>`).join(''),
+    options: [{ label: 'Sign it over and settle up', act: () => { exitRide(); startSettlement(); } }] });
+}
+
+function offField() {
+  const fl = held.flight, job = G.state.job, s = G.state;
+  if (fl.over) return;
+  fl.over = true;
+  job.delivered = true;
+  const truck = Prep.TRUCK_COST[job.vehicle.model] || 5000;
+  s.money -= truck;
+  Prep.addCost(job, 'Aircraft trucking (off-airport landing)', truck);
+  Biz.changeTrust(s, job.client, -1);
+  job.notes.push(`Off-airport landing in ${job.vehicle.tail}; the lender trucked it out (${fmt()}).`);
+  saveState(s);
+  UI.showCard({ title: 'In one piece, in a field', html: `<p>It's sitting in the grass, nothing bent. Nobody's flying it out of here. The lender sends a crew to take the wings off and truck it to their ramp, and the ${money(truck)} comes out of your end.</p>`,
+    options: [{ label: 'Settle up', act: () => { exitRide(); startSettlement(); } }] });
+}
+
+function crashed(cause) {
+  const fl = held.flight, job = G.state.job;
+  if (fl.over) return;
+  if (!fl.airborne && /prop strike/.test(cause)) { held.plane.crashed = null; return propDamage('The prop hit the tow bar.'); }
+  fl.over = true;
+  job.notes.push(`Wrecked ${job.vehicle.tail}: ${cause} (${fmt()}).`);
+  Biz.changeTrust(G.state, job.client, -1);
+  G.state.rep = Math.max(0, G.state.rep - 2);
+  UI.showCard({ title: `${job.vehicle.tail}: wrecked`, html: `<p>You ${cause}. You climb out shaking and mostly unhurt. The airplane is not.</p><p>${CLIENTS[job.client].name} pulls the file and the insurance adjusters take it from here. −2 rep, trust −1 (on top of losing the file).</p>`,
+    options: [{ label: 'Close the file', act: () => { exitRide(); pullCase(); } }] });
+}
+
+// A bent prop on the ground: it isn't flying today. Truck it (a lot of money) or walk away.
+function propDamage(why) {
+  const job = G.state.job;
+  held.flight.propBent = true;
+  if (flying(held.plane)) { exitRide(); const p = held.plane.position; putOnFoot(p.x + 2.5, p.z, held.plane.heading); }
+  const truck = (Prep.TRUCK_COST[job.vehicle.model] || 5000) + PROP_OVERHAUL;
+  UI.showCard({ title: 'Prop strike', html: `<p>${why} It isn't flying anywhere today. The lender still wants it: trucking plus a prop overhaul is about ${money(truck)}, on you.</p>`,
+    options: [{ label: `Truck it to the lender (${money(truck)})`, act: () => truckIt(PROP_OVERHAUL) }, { label: 'Walk away from the file', act: () => pullCase() }] });
+}
+
+// Wings off, onto a flatbed: the paperwork decision ("truck it") or a bent prop.
+function truckIt(extra = 0) {
+  const job = G.state.job, s = G.state;
+  job.delivered = true;                      // it's on the flatbed: the deadline is met
+  if (!job.plane.trucked) {
+    if (extra) { s.money -= extra; Prep.addCost(job, 'Prop overhaul', extra); }
+    if (job.plane.extract !== 'truck') {   // the paperwork option already charged the trucking
+      const c = Prep.TRUCK_COST[job.vehicle.model] || 5000;
+      s.money -= c; Prep.addCost(job, 'Aircraft trucking', c); passTime(10);
+    }
+    job.plane.trucked = true;
+  }
+  if (held?.plane && flying(held.plane)) exitRide();
+  job.notes.push(`${job.vehicle.tail} went to the lender on a flatbed (${fmt()}).`);
+  saveState(s);
+  UI.showCard({ title: 'On the flatbed', html: `<p>The crew pulls the wings, straps ${job.vehicle.tail} down and heads for ${CLIENTS[job.client].name}'s ramp. Slow, legal, expensive.</p>`,
+    options: [{ label: 'Settle up', act: () => startSettlement() }] });
+}
+
+function dropHeld() {
+  if (!held) return;
+  if (held.plane && flying(held.plane)) exitRide();
+  if (held.pf) held.pf.dispose();
+  for (const c of held.pfCols || []) G.colliderRemove(c);
+  if (held.plane) G.scene.remove(held.plane.object);
+  else held.p3d.root.removeFromParent();
+  held = null;
+}
+
+// ============================================================================================
+// Phone: objective panel and the Case tab
+// ============================================================================================
+function objective(job) {
+  if (!isPlaneJob(job)) return null;
+  const s = G.state, t = job.vehicle.tail;
+  let o;
+  if (held?.flight && flying(held.plane)) o = `<b>Fly ${t} to Westfield</b> (west of town). Land on runway 27 and stop.`;
+  else if (held?.pf) o = `<b>Pre-flight ${t}.</b> Hold E at each marker. Enter to climb in.`;
+  else if (held) o = `<b>Working on ${t}</b> at Cedar Valley. E at the plane for the prep list.`;
+  else if (job.confirmed && caseSpot()) o = `<b>Found:</b> ${t} at Cedar Valley, ${caseSpot().label}. Walk up to it on foot.`;
+  else if (job.confirmed) o = `<b>${t} is out flying.</b> Its spot at Cedar Valley is empty. Flight tracker: Tab → Case.`;
+  else o = `<b>Find:</b> ${job.vehicle.desc}<br><span class="plate">${t}</span><br><span class="dim">Where is it based? When is it home? Flight tracker: Tab → Case.</span>`;
+  o += `<br><span class="dim">Owner: ${job.debtor.name}</span>`;
+  if (job.plane.prediction && !job.plane.stakeout?.checked && job.plane.prediction.local) o += `<br><span class="dim">Stakeout: ${job.plane.prediction.label}</span>`;
+  if (job.plane.ownerEta && !held?.flight?.airborne) o += `<br><span class="warn">OWNER ON THE WAY (~${Math.max(0, Math.round((job.plane.ownerEta - absHours()) * 60))} min)</span>`;
+  if (job.deadline) {
+    const left = job.deadline - s.day;
+    o += `<br><span class="${left <= 0 ? 'warn' : 'dim'}">${left <= 0 ? 'DUE TODAY (midnight)' : `Due in ${left} day${left === 1 ? '' : 's'}`}</span>`;
+  }
+  return o;
+}
+
+function caseHtml(job) {
+  if (!isPlaneJob(job)) return '';
+  const P = job.plane, est = Prep.tripEstimate(job), ex = job.expenses;
+  let h = `<div class="card"><h3>Flight tracker</h3><div class="meta">SKYTRAIL: 30 days of public flight history for ${job.vehicle.tail}. It shows where it's been, never where it is. Work out the pattern and commit a field, a day and a window.</div>
+    <button data-act="planeTracker">Open the flight tracker</button>`;
+  if (P.prediction) h += `<div class="meta" style="margin-top:6px">Committed: ${P.prediction.label}${P.stakeout?.checked ? ' (window over)' : ''}</div>`;
+  h += '</div>';
+  h += `<div class="card"><h3>Getting it out</h3><div class="meta">Deliver to <b>Westfield</b> (west end of 4th Ave): ${CLIENTS[job.client].name}'s broker meets you on the ramp. Fly it in and stop on runway 27. Your truck stays at the airfield; a driver brings it over (${money(TRUCK_SHUTTLE)}).</div>`;
+  if (est.total) h += `<div class="meta">Flying commercial to watch another field: ${est.lines[0].label.toLowerCase()} about ${money(est.lines[0].amt)}, plus a rental and a motel. ${ex?.covered ? `The lender covers travel up to ${money(ex.cap)}${ex.advance ? ` (advanced ${money(ex.advance)})` : ''}.` : 'Travel is on you.'}</div>`;
+  return h + '</div>';
+}
+
+export { track as trackFor, isHome };

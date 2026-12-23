@@ -9,7 +9,9 @@
 //   - Ambient life: an FBO attendant (7 AM to 7 PM), the occasional pilot at a plane, a mechanic
 //     crew in Hangar 1, pattern traffic doing touch-and-goes, and sometimes someone working late
 //     in a T-hangar who notices you poking around the planes at night (the shared noise meter).
-// Taking the plane (pre-flight checklist, takeoff, flight) is not wired up here yet.
+//   - Taking the plane (prep, pre-flight checklist, takeoff, delivery) is src/sites/planerepo.js
+//     (G.planeRepo): it decides whether the case plane is home (the flight tracker's hidden routine)
+//     and, once you start working on it, holds the plane itself. CEDAR / caseSpot() are for it.
 import * as THREE from 'three';
 import { makeRunway, makeTaxiway, makeApron, makeTHangarRow, makeHangar, makeFBO, makeFuelPump,
   makeWindsock, makeTieDown, makeBeacon, setAirfieldLights } from '../airstripmodels.js';
@@ -35,6 +37,18 @@ const TIE_Z = -80, TIE_X0 = 400, TIE_DX = 14, TIES = 6;
 const SOCK_AT = { x: 365, z: -122 };
 const BEACON_AT = { x: 345, z: -40 };
 const FIELD = { minX: 376, maxX: 546, minZ: -116, maxZ: -18 };    // apron + hangars: where night heat applies
+
+// The field as the plane repo flies it: runway 9/27, paved areas (taxi friction), the hold-short
+// point at the end of the taxiway, the self-serve fuel pump.
+export const CEDAR = {
+  id: ID, name: NAME, RWY, FIELD, FUEL_AT, SHOP_AT,
+  paved: [
+    { minX: APRON.minX, maxX: APRON.maxX, minZ: APRON.minZ, maxZ: APRON.maxZ },
+    { minX: TAXI_X - 5, maxX: TAXI_X + 5, minZ: RWY.z, maxZ: APRON.minZ + 1 },
+    { minX: 392, maxX: 416, minZ: -33, maxZ: -7 },
+  ],
+  hold: { x: TAXI_X, z: RWY.z + RWY.width / 2 + 6 },
+};
 
 const SHOP_HOURS = [7, 17], FBO_HOURS = [7, 19];
 const inHours = (h, [a, b]) => h >= a && h < b;
@@ -294,13 +308,15 @@ function populate(seed) {
   const r = mulberry32((seed ^ 0x2c1b3c6d) >>> 0);
   const job = G.state?.job;
 
-  // The case plane: here unless another site already claimed it.
+  // The case plane: here unless another site already claimed it, it's off flying its routine
+  // (planerepo: the flight tracker's hidden truth), or the plane repo already has it in hand.
   if (isOurPlaneJob(job) && !job.hooked) {
     job.plane.homeField = ID;
     const where = job.plane.parked === 'hangar' ? 'bay' : job.plane.parked === 'shop' ? 'shop' : 'tie';
     const pool = spots.filter((s) => s.kind === where);
     const s = pool[Math.floor(r() * pool.length)];
-    s.plane = { tail: job.vehicle.tail || job.vehicle.plate, color: job.vehicle.color, model: job.vehicle.model, isTarget: true };
+    const here = !G.planeRepo || (G.planeRepo.isHome(job) && !G.planeRepo.holds(job));
+    s.plane = { tail: job.vehicle.tail || job.vehicle.plate, color: job.vehicle.color, model: job.vehicle.model, isTarget: true, away: !here };
     // One look-alike on the ramp, so the tail number matters.
     const free = spots.filter((x) => x.kind === 'tie' && !x.plane);
     const twin = free[Math.floor(r() * free.length)];
@@ -316,7 +332,7 @@ function populate(seed) {
   // Meshes: everything you can see (ramp, shop) plus the case plane wherever it is.
   for (const s of spots) {
     const pl = s.plane;
-    if (!pl || (s.kind === 'bay' && !pl.isTarget)) continue;
+    if (!pl || pl.away || (s.kind === 'bay' && !pl.isTarget)) continue;
     loadPlane(undefined, { tailNumber: pl.tail }).then((p) => {
       if (gen !== popGen) return;
       tint(p, pl.color);
@@ -353,7 +369,7 @@ function obstacles() {
   if (!F || F.x < 300) return out;
   for (const s of spots) {
     const p = s.plane?.mesh;
-    if (!p || s.kind === 'bay') continue;
+    if (!p || s.kind === 'bay' || s.plane.away || p.root.parent !== planes) continue;   // the plane repo has it
     const { x, z } = p.root.position, fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
     for (const k of [-2.6, 0, 2.4]) out.push({ x: x + fx * k, z: z + fz * k, r: 1.0 });
     for (const k of [-4.2, 4.2]) out.push({ x: x + fz * k, z: z - fx * k, r: 1.2 });
@@ -366,13 +382,13 @@ function footPrompts() {
   const W = G.walker, job = G.state.job, out = [];
   if (!W || W.x < 300) return out;
   for (const s of spots) {
+    if (s.plane?.isTarget && !s.plane.away && job?.confirmed && G.planeRepo) continue;   // found: the plane repo takes it from here
     if (s.kind === 'tie' || (s.kind === 'shop' && shopDoor > 0.6)) {
       const p = s.plane;
-      if (!p) continue;
+      if (!p || p.away) continue;
       const d = Math.hypot(W.x - s.x, W.z - s.z);
       if (d > 5.5) continue;
-      if (p.isTarget && job?.confirmed) out.push({ d: d - 1, text: `[E] Pre-flight ${p.tail}`, action: takePlane });
-      else out.push({ d, text: `[E] Check tail number — ${p.tail}`, action: () => checkTail(s) });
+      out.push({ d, text: `[E] Check tail number — ${p.tail}`, action: () => checkTail(s) });
     } else if (s.door) {
       const d = Math.hypot(W.x - s.door.x, W.z - s.door.z);
       if (d > 3.5 || (s.kind === 'shop' && s.idx > 0)) continue;
@@ -391,7 +407,7 @@ function checkTail(s) {
 
 function peek(s) {
   const job = G.state.job;
-  const inside = s.kind === 'shop' ? spots.filter((x) => x.kind === 'shop' && x.plane).map((x) => x.plane) : s.plane ? [s.plane] : [];
+  const inside = (s.kind === 'shop' ? spots.filter((x) => x.kind === 'shop' && x.plane).map((x) => x.plane) : s.plane ? [s.plane] : []).filter((p) => !p.away);
   if (!inside.length) { UI.toast(`${s.label}: empty. An oil drip pan and a lawn chair.`); return; }
   const target = inside.find((p) => p.isTarget);
   if (target && job?.kind === 'plane') {
@@ -414,15 +430,15 @@ function found(s, what) {
   UI.toast(`✔ ${job.vehicle.tail} matches. That's the plane.`, 'money');
 }
 
-// Placeholder until the pre-flight checklist and flight are wired in.
-function takePlane() {
-  UI.showDialog(G.state.job.vehicle.tail, 'You walk around it once. Getting it untied, through the pre-flight and off the ground comes with the next update. For now: you know exactly where it is.');
-}
+// The case plane's spot (with .plane.mesh once loaded), for the plane repo. null if it isn't here.
+export function caseSpot() { return spots.find((x) => x.plane?.isTarget && !x.plane.away) || null; }
+// Where the case plane parks when it's home, here or not (it's the same spot every time for a case).
+export function homeSpot() { return spots.find((x) => x.plane?.isTarget) || null; }
 
 function waypoint() {
   const j = G.state.job;
-  if (!isOurPlaneJob(j) || j.hooked || !j.plane.spotKnown || G.waypointId !== field.places.fbo.id) return null;
-  const s = spots.find((x) => x.plane?.isTarget);
+  if (!isOurPlaneJob(j) || j.hooked || !j.plane.spotKnown || G.waypointId !== field.places.fbo.id || G.planeRepo?.holds(j)) return null;
+  const s = spots.find((x) => x.plane?.isTarget && !x.plane.away);
   if (!s) return null;
   const at = s.kind === 'tie' ? s : s.door;
   return { x: at.x, z: at.z, name: s.label };
@@ -441,6 +457,15 @@ function airportTalk(job, place) {
   if (place === field.places.fbo) {
     if (!inHours(h, FBO_HOURS)) { UI.showDialog('FBO door', 'Locked. A sign in the window: "Back at 7 AM. Self-serve fuel 24 hrs. After-hours: key the mic 7 times on CTAF 122.8 for lights."'); return; }
     if (!s) { UI.showDialog('FBO attendant', `"${v.tail}? Not one of ours. Haven't seen it on the ramp all month."`); return; }
+    const away = s.plane.away && G.planeRepo?.awayLine(job);
+    if (away) {
+      UI.showDialog('FBO attendant', `"The ${what}, ${v.tail}? It's based here, ${s.label}. ${away} You with the bank?"`);
+      const note = `FBO attendant: ${v.tail} is based at ${NAME} (${s.label}) but was out when you asked (${fmt()}).`;
+      if (!job.notes.includes(note)) job.notes.push(note);
+      if (s.bay) job.plane.hangar = s.bay;
+      saveState(G.state);
+      return;
+    }
     const where = s.kind === 'tie' ? `It's tied down on the ramp, ${s.label}.`
       : s.kind === 'bay' ? `${job.debtor.first} rents ${s.label} from us, month to month. Behind on that too, if you're asking.`
         : 'It\'s over at Cedar Valley Aero for maintenance. Hangar 1, end of the ramp.';

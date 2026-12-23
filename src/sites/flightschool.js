@@ -18,8 +18,9 @@ import { makeRunway, makeTaxiway, makeApron, makeTieDown, makeHangar, makeFBO, m
 import { loadPlane } from '../planemodel.js';
 import { saveState } from '../state.js';
 import * as UI from '../ui.js';
-import { G, keys } from '../game.js';
-import { backToTruck, stowPlayer } from '../player.js';
+import { G } from '../game.js';
+import { backToTruck } from '../player.js';
+import { enterRide, exitRide, readInput, applyFlightFog, renderHud, kb, CAM } from '../planeride.js';
 import { carObstacles } from '../vehicle.js';
 
 const DEG = Math.PI / 180;
@@ -37,7 +38,7 @@ const DOOR = { x: -395, z: -9.5 };            // school front door (faces the ro
 const PATTERN_ALT = 120;                       // m (~400 ft): small field, arcade pattern
 const PRACTICE_RADIUS = 3500;
 
-const flightRw = flightRunway({ x: RWY.x, z: RWY.z, heading: RWY_HDG, length: RWY.length, width: RWY.width, name: 'RWY 27' });
+export const flightRw = flightRunway({ x: RWY.x, z: RWY.z, heading: RWY_HDG, length: RWY.length, width: RWY.width, name: 'RWY 27' });
 const paved = [   // taxiway + apron also count as paved for rolling friction
   { minX: APRON.x - APRON.w / 2, maxX: APRON.x + APRON.w / 2, minZ: APRON.z - APRON.d / 2, maxZ: APRON.z + APRON.d / 2 },
   { minX: TAXI_X - 5, maxX: TAXI_X + 5, minZ: APRON.z + APRON.d / 2 - 1, maxZ: RWY.z },
@@ -70,19 +71,14 @@ export const LESSONS = [
 ];
 
 // ---------------- Module state ----------------
-let plane = null, model = null, hud = null, gateMesh = null, field = null;
+let plane = null, model = null, gateMesh = null, field = null;
 let lesson = null;          // { def, i, t, notes[], landing }
-const kb = { pitch: 0, roll: 0, throttle: 0, flaps: 0 };
 const buildingBoxes = [];   // colliders the plane can hit (world space, with heights)
-let savedFar = null, wasNight = null;
+let wasNight = null;
 
-const ride = {   // G.ride while flying: x, z, rot for the camera/minimap; camY lifts the chase camera
-  get x() { return plane.position.x; },
-  get z() { return plane.position.z; },
-  get rot() { return plane.heading; },
-  get camY() { return Math.max(0, plane.position.y - plane.spec.gearHeight); },
-  get speed() { return plane.state().groundSpeed; },
-};
+// The field as the plane repo sees it (src/sites/planerepo.js delivers case planes here).
+export const WESTFIELD = { name: 'Westfield', runway: flightRw, RWY, RWY_HDG, paved, buildingBoxes,
+  lot: { x: -386, z: -13, rot: Math.PI / 2 } };   // where a driver leaves your truck
 
 export const flightschool = {
   id: 'flightschool',
@@ -100,8 +96,6 @@ export const flightschool = {
     G.scene.add(plane.object);
     gateMesh = makeGate();
     G.scene.add(gateMesh);
-    hud = makeHud();
-    addEventListener('keydown', onKey);
     G.flightSchool = { get plane() { return plane; }, get lesson() { return lesson; }, LESSONS, startLesson, gates: GATES, runway: flightRw };
   },
 
@@ -116,7 +110,7 @@ export const flightschool = {
 
   // West of town, clear of the lake (z > B2 + 20) and of the east side.
   contains: (x, z) => x < -(G.world.B2 + 20) && Math.abs(z) < G.world.B2 + 20,
-  modes: { plane: { cam: [[16, 5], [30, 10], [6, 90]] } },
+  modes: { plane: { cam: CAM } },   // the shared 'plane' ride mode (src/planeride.js)
 
   truckPrompts(speed) {
     if (speed > 2.5) return [];
@@ -144,7 +138,7 @@ export const flightschool = {
     if (night !== wasNight) { wasNight = night; setAirfieldLights(night); }
   },
 
-  updateRide(dt) { if (G.mode === 'plane') updateFlight(dt); },
+  updateRide(dt) { if (G.mode === 'plane' && lesson) updateFlight(dt); },
 
   update(dt, t) {
     field?.userData.update?.(t);
@@ -153,11 +147,7 @@ export const flightschool = {
       model.setControls({ aileron: i.roll, elevator: i.pitch, rudder: i.rudder, flaps: plane.flapPos / 3 });
       model.spinProp(plane.propSpin);
     }
-    // Town-scale fog (set fresh every frame by the clock) whites out the ground from 400 ft: open it up with height.
-    if (G.mode === 'plane' && G.scene.fog) {
-      const k = 1 + clamp((plane.position.y - 3) / 35, 0, 4);
-      G.scene.fog.near *= k; G.scene.fog.far *= k;
-    }
+    if (lesson) applyFlightFog(t);
     updateGate(t);
     updateHud();
   },
@@ -296,11 +286,8 @@ function startLesson(id) {
     kb.throttle = 0.3; kb.flaps = 2; plane.flaps = 2; plane.flapPos = 2;
   }
   plane.drainEvents();
-  if (G.mode === 'foot') stowPlayer();
-  G.mode = 'plane'; G.ride = ride;
+  enterRide(plane, { throttle: kb.throttle, flaps: kb.flaps, onBackspace: askEnd });
   if (def.test) school().attempts++;
-  savedFar = G.camera.far;
-  G.camera.far = Math.max(G.camera.far, 2600); G.camera.updateProjectionMatrix();
   const who = def.test ? 'Examiner' : 'Instructor';
   UI.showDialog(who, def.test
     ? '"I\'m just along for the ride. Follow the steps on the panel: taxi out, take off, fly the pattern, and land and stop on the runway. Crash, land off the runway or run off it, and we\'re done for today."'
@@ -337,29 +324,10 @@ function stepTarget(step) {
   return null;
 }
 
-function readInput(dt) {
-  const k = (...c) => c.some((x) => keys[x]);
-  if (G.dialogOpen) return { throttle: kb.throttle, pitch: 0, roll: 0, rudder: 0, brake: plane.onGround ? 1 : 0, flaps: kb.flaps };
-  const up = k('KeyS', 'ArrowDown') ? 1 : 0, down = k('KeyW', 'ArrowUp') ? 1 : 0;
-  const rollT = (k('KeyD', 'ArrowRight') ? 1 : 0) - (k('KeyA', 'ArrowLeft') ? 1 : 0);
-  const ramp = (v, t, r) => (t === 0 ? v + (0 - v) * Math.min(1, dt * 8) : clamp(v + Math.sign(t - v) * r * dt, -1, 1));
-  kb.pitch = ramp(kb.pitch, up - down, 2.2);
-  kb.roll = ramp(kb.roll, rollT, 3.5);
-  if (k('KeyR')) kb.throttle = Math.min(1, kb.throttle + dt * 0.6);
-  if (k('KeyF')) kb.throttle = Math.max(0, kb.throttle - dt * 0.6);
-  const rudder = (k('KeyE') ? 1 : 0) - (k('KeyQ') ? 1 : 0) + (plane.onGround ? rollT : 0);
-  return { throttle: kb.throttle, pitch: kb.pitch, roll: plane.onGround ? 0 : kb.roll, rudder: clamp(rudder, -1, 1), brake: k('Space') ? 1 : 0, flaps: kb.flaps };
-}
-
-function onKey(e) {
-  if (G.mode !== 'plane' || G.phoneOpen || G.mapOpen || G.cardOpen || e.repeat) return;
-  if (e.code === 'KeyX') kb.flaps = Math.min(3, kb.flaps + 1);
-  if (e.code === 'KeyZ') kb.flaps = Math.max(0, kb.flaps - 1);
-  if (e.code === 'Backspace' && lesson && !lesson.over) {
-    e.preventDefault();
-    UI.showCard({ title: 'End the flight?', html: `<p>The ${lesson.def.test ? 'examiner' : 'instructor'} takes the controls and lands. No refund.</p>`,
-      options: [{ label: 'Keep flying' }, { label: 'End it', act: () => finish(false, 'You called it off.') }] });
-  }
+function askEnd() {
+  if (!lesson || lesson.over) return;
+  UI.showCard({ title: 'End the flight?', html: `<p>The ${lesson.def.test ? 'examiner' : 'instructor'} takes the controls and lands. No refund.</p>`,
+    options: [{ label: 'Keep flying' }, { label: 'End it', act: () => finish(false, 'You called it off.') }] });
 }
 
 function updateFlight(dt) {
@@ -473,9 +441,8 @@ function endFlight() {
   lesson = null;
   plane.reset({ x: TIE.x, z: TIE.z, heading: TIE.heading, engine: false });
   plane.crashed = null;
-  kb.throttle = 0; kb.flaps = 0;
+  exitRide();
   backToTruck();
-  if (savedFar != null) { G.camera.far = savedFar; G.camera.updateProjectionMatrix(); savedFar = null; }
 }
 
 function certificateHtml() {
@@ -504,24 +471,9 @@ function updateGate(t) {
   gateMesh.material.opacity = 0.55 + Math.sin(t * 4) * 0.2;
 }
 
-function makeHud() {
-  const el = document.createElement('div');
-  el.id = 'planeHud';
-  el.style.cssText = 'position:fixed;left:50%;bottom:34px;transform:translateX(-50%);min-width:520px;max-width:760px;padding:10px 14px;background:rgba(12,16,22,0.78);border:1px solid rgba(255,255,255,0.15);border-radius:10px;color:#e8eef5;font:13px "Segoe UI",sans-serif;z-index:20;display:none;pointer-events:none';
-  document.body.appendChild(el);
-  return el;
-}
 function updateHud() {
-  const on = G.mode === 'plane' && lesson && !G.phoneOpen && !G.mapOpen;
-  hud.style.display = on ? 'block' : 'none';
-  if (!on) return;
+  if (!lesson) return;
   const s = plane.state(), step = lesson.def.steps[lesson.i];
-  const ias = Math.round(s.ias * KT), alt = Math.round(s.agl * FT), vs = Math.round(s.vs * FT * 60);
-  const hdg = Math.round(((s.heading / DEG + 720) % 360) / 10) * 10 || 360;   // RWY_HDG (-X) reads 270
-  const cells = [
-    ['IAS', `${ias} kt`], ['ALT', `${alt} ft`], ['V/S', `${vs > 0 ? '+' : ''}${vs}`], ['HDG', String(hdg).padStart(3, '0')],
-    ['THR', `${Math.round(s.throttle * 100)}%`], ['FLAPS', `${s.flaps * 10}°`],
-  ].map(([k, v]) => `<div style="text-align:center"><div style="font-size:10px;color:#9fb0c2">${k}</div><div style="font-size:17px;font-weight:600">${v}</div></div>`).join('');
   let extra = '';
   if (s.rotateCue && step === 'takeoff') extra = '<span style="color:#37d67a;font-weight:700">ROTATE — pull back (S)</span>';
   if (step === 'final' || step === 'touchdown') {
@@ -536,11 +488,6 @@ function updateHud() {
     const g = GATES[step], d = Math.hypot(plane.position.x - g.x, plane.position.z - g.z);
     extra = `Ring: ${g.name} · ${Math.round(d)} m · ${Math.round(g.alt * FT / 50) * 50} ft`;
   }
-  if (s.stallWarning) extra = '<span style="color:#ff5a4a;font-weight:700">STALL WARNING — nose down, power up</span>';
   const n = lesson.def.steps.length;
-  hud.innerHTML = `<div style="display:flex;justify-content:space-between;color:#c9a227;font-size:11px;letter-spacing:1px;margin-bottom:4px"><span>${lesson.def.name.toUpperCase()}</span><span>STEP ${Math.min(lesson.i + 1, n)} / ${n}</span></div>
-    <div style="font-size:14px;margin-bottom:6px">${step ? stepText(step) : ''}</div>
-    <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:4px">${cells}</div>
-    <div style="min-height:18px">${extra}</div>
-    <div style="font-size:11px;color:#8494a6;margin-top:4px">R/F throttle · W/S pitch · A/D roll / steer · Q/E rudder · X/Z flaps · Space brakes · C camera · Backspace end</div>`;
+  renderHud(plane, { title: lesson.def.name, right: `STEP ${Math.min(lesson.i + 1, n)} / ${n}`, text: step ? stepText(step) : '', extra });
 }
