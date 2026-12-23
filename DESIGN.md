@@ -243,7 +243,7 @@ Planned as three waves so several agents can work at once, each on its own git b
 
 *Wave 2, after the refactor lands:*
 - **Rural airstrip site** ✅ built 2026-12-17 (`src/sites/airstrip.js`): Cedar Valley Airfield east of town at the end of Airport Rd (4th Ave continued). Runway 9/27, taxiway, apron with tie-downs and fuel, T-hangars, the Hangar 1 maintenance shop, FBO, windsock, beacon, pilot-controlled lights at night, pattern traffic. A plane job parks its plane here (tie-down, T-hangar or shop, from the condition sheet) and sets `job.plane.homeField`; tail checks on foot, the FBO attendant knows where it is (a hangar number takes a pretext or a tip), and someone working late in a hangar can spot you after dark. Taking the plane is Wave 3
-- **Flight school** site ✅ built 2026-12-17 (`src/sites/flightschool.js`): Westfield Flight School west of town at the end of Flight School Rd (4th Ave continued west). Three lessons ($90–150, open to anyone) and the checkride ($3,000, $300 retake; needs your own truck and 25 rep) are bought at the front desk and flown in the `plane` ride mode with step-by-step guidance, rings and a glide-path readout; passing the checkride sets `state.licenses.pilot`, so `canFlyPlanes()` turns on
+- **Flight school** site ✅ built 2026-12-17 (`src/sites/flightschool.js`): Westfield Flight School west of town at the end of Flight School Rd (4th Ave continued west; since §13 it is Westfield's, not the airstrip town's). Three lessons ($90–150, open to anyone) and the checkride ($3,000, $300 retake; needs your own truck and 25 rep) are bought at the front desk and flown in the `plane` ride mode with step-by-step guidance, rings and a glide-path readout; passing the checkride sets `state.licenses.pilot`, so `canFlyPlanes()` turns on
 - **Pre-flight checklist** minigame ✅ built 2026-12-17 (`src/preflight.js`, test page `preflight-test.html`): walk around the plane on foot, hold E at each item's marker by zone (cockpit, nose, wings, tail), a clock and noise run while you do it. `startPreflight(job, plane3d)` → `depart()` gives `{ done, skipped, effects, detail, findings, time, noise }`; `plane.applyPreflight(effects, detail)` in `flight.js` makes every skipped item bite (yoke locked at rotation, dead airspeed needle, rope swings and holds it, chocks need a loud burst of power, bent prop, tow-bar prop strike, engine surges, fuel siphoning, lying fuel gauges, oil pressure then engine failure, flat tire)
 
 *Wave 3, one agent:*
@@ -258,7 +258,7 @@ Planned as three waves so several agents can work at once, each on its own git b
 
 *Can run alongside Phase C:* Phase E business pieces (negotiation memory, rival firms, specialist crew) in `company.js`/`calls.js`, once the plane case data work is merged, and §9 presentation touches (title card, end card, talking-head captions).
 
-**Towns and travel** — three small towns with highway trips between them (§13). Stage 1 ✅ 2026-12-23; stage 2 (Cedar Valley's marina) and stage 3 (flight school to Westfield) not built.
+**Towns and travel** ✅ 2026-12-23 — three small towns with highway trips between them, two marinas, and repo flights from Cedar Valley to the flight school field in Westfield (§13).
 
 **Phase D — Regional airport**
 - Pretexts and disguises, tower radio, hangar rows, FBO staff with routines
@@ -314,18 +314,27 @@ This game happens **at night, in parking lots, hangars and marinas**. That's a g
 
 The one big map is now three small towns you drive between. A fourth, a small city with a regional airport and tower, comes with Phase D.
 
-| Town | What's there now | Still to come |
-|---|---|---|
-| **Port Hollis** (home; placeholder name) | Big Rick's yard, most of the shops, Lakeside Marina and the Bayside Recovery dock, a water tower | — |
-| **Cedar Valley** (farm town) | Farm blocks with barns, a grain silo, Cedar Valley Airfield, and for now the flight school field | A small marina on a reservoir (stage 2): about 12 slips, a bait shop, nobody on duty at night, its own recovery dock |
-| **Westfield** (college-side town) | Newer houses, its own shops, a clock tower | The flight school field (stage 3) |
+| Town | What's there |
+|---|---|
+| **Port Hollis** (home; placeholder name) | Big Rick's yard, most of the shops, Lakeside Marina (36 slips) and the Bayside Recovery dock, a water tower |
+| **Cedar Valley** (farm town) | Farm blocks with barns, a grain silo, Cedar Valley Airfield, and Heron Point Bait & Boats on the reservoir (12 slips, Spillway Recovery across the water) |
+| **Westfield** (college-side town) | Newer houses, its own shops, a clock tower, the flight school and its runway |
 
 Each town is 4×4 blocks (the old map was 6×6), with its own street names, wall colours, mix of shops and one landmark.
 
 ### Stages
 1. ✅ Three towns, highway travel with trip events, jobs in other towns with a travel premium, old saves loading.
-2. Cedar Valley's marina. Boat files stay in Port Hollis until then.
-3. The flight school moves to Westfield. Planes take off at Cedar Valley, the cruise plays as a short trip screen with events (fuel, weather, a warning light), then you take over on approach and land at Westfield (the time-compressed cruise from §10).
+2. ✅ Cedar Valley's marina: the same kind of boat job, smaller. Nobody hangs around it after it closes.
+3. ✅ The flight school moved to Westfield. A repo flight takes off at Cedar Valley and ends at Westfield.
+
+### Flying between towns
+Turning west after take-off opens the cruise card: the distance, the fuel gauge (which reads high if the by-eye check was skipped on a low tank) and what the hop needs. Fly it, or turn back and land.
+
+- **Not enough fuel:** the engine quits on the way and the lender trucks the airplane out of a field.
+- **Oil check skipped:** the pressure light comes on. Press on (half the time the engine seizes) or nurse it (+15 min).
+- **Showers (one flight in four):** go around (+15 min, more fuel) or duck under and land in a gusty crosswind.
+
+Then a trip screen covers loading Westfield and you take the controls on final for runway 27. The airplane is saved on the case (`job.plane.cruise`), so a reload in mid-approach puts you back on final. A driver brings your truck over ($85 plus gas, on the case).
 
 ### Highway travel
 Drive out down Highway 9 at the edge of town. A card asks where to, with the time and gas; a trip screen covers loading the next town.
@@ -342,7 +351,7 @@ Drive out down Highway 9 at the edge of town. A card asks where to, with the tim
 
 ### Jobs
 - Every file belongs to a town. An out-of-town call says which and how long the drive is, and its fee includes money for the drive.
-- Rick's cars stay mostly near home. With your own truck, about half of car files are out of town. Boat files are in Port Hollis and plane files in Cedar Valley.
+- Rick's cars stay mostly near home. With your own truck, about half of car files are out of town. Boat files are split between Port Hollis (about two in three) and Cedar Valley. Plane files are in Cedar Valley.
 - On harder car files the address on record can be in a town the debtor has left: knocking there sends you on.
 - The GPS points to the highway when what you're after is elsewhere. Cars are towed back to Rick's.
 
@@ -352,20 +361,20 @@ Drive out down Highway 9 at the edge of town. A card asks where to, with the tim
 - Old saves load: `migrate.js` moves the open case and voicemails into the new towns (cars and boats to Port Hollis, planes to Cedar Valley), and the case file notes the new addresses.
 
 ### Performance
-High preset, 1024×768, 10:00, one machine. Draw calls include the shadow pass; ms is render time per frame.
+High preset, 1024×768, 10:00, one machine. Draw calls include the shadow pass; ms is render time per frame. "Before" is the single big map; "after" is all three stages, with the newer boat and plane models. Frame rate wasn't measured: the test browser pane doesn't run at full speed.
 
 | View | Calls before → after | ms before → after |
 |---|---|---|
-| Rick's yard (not the same angle) | 447 → 474 | 7.4 → 5.8 |
-| A side street | 558 → 526 | 8.1 → 5.3 |
-| The main street | 687 → 423 | 8.6 → 4.7 |
-| The marina | 576 → 466 | 6.6 → 4.1 |
-| Cedar Valley Airfield | 585 → 508 | 5.8 → 5.4 |
-| Flight school | 321 → 256 | 4.7 → 4.2 |
+| Rick's yard (not the same angle) | 447 → 296 | 7.4 → 4.3 |
+| A side street | 558 → 346 | 8.1 → 4.6 |
+| The main street | 687 → 482 | 8.6 → 4.6 |
+| Lakeside Marina | 576 → 263 | 6.6 → 3.7 |
+| Cedar Valley Airfield | 585 → 281 | 5.8 → 3.4 |
+| Flight school | 321 → 281 | 4.7 → 2.5 |
 
-Streets in Cedar Valley and Westfield: 369–640 calls, 4.8–5.7 ms. Triangles on town streets fell from about 2.7M to 2.4M. Ambient traffic is 0.4× the preset's count, which keeps the old density on a third of the streets.
+The reservoir marina draws 219 calls in 3.3 ms. Streets in Cedar Valley and Westfield draw 435–480 calls in about 5 ms. Triangles on town streets fell from about 2.7M to 2.5M. Ambient traffic is 0.4× the preset's count, which keeps the old density on a third of the streets.
 
 ### What got worse
-- Flight school lessons will mean a drive to Westfield each visit (stage 3).
+- Flight school lessons mean a drive to Westfield each visit.
 - Less street in each town: fewer places to hunt for a car and shorter police chases.
 - Changing towns is a page reload of a few seconds.

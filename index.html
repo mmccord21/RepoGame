@@ -110,7 +110,7 @@
     <div class="title-card">
       <h1>HOOK <span>&amp;</span> HAUL</h1>
       <p class="tag">Find it. Hook it. Get out.</p>
-      <p class="dim small">Prototype: repo cars, then boats, then planes (get your pilot certificate at the Westfield Flight School, outside Cedar Valley).</p>
+      <p class="dim small">Prototype: repo cars, then boats, then planes (get your pilot certificate at the flight school in Westfield).</p>
       <div class="title-buttons">
         <button id="btnStart">Start</button>
         <button id="btnNew" class="ghost">New career</button>
@@ -152,6 +152,7 @@
         document.getElementById('trip').classList.remove('hidden');
         document.getElementById('tripTitle').textContent = `${t.fromName} → ${t.toName}`;
         const truck = document.getElementById('tripTruck');
+        if (t.air) truck.innerHTML = '<svg viewBox="0 0 34 22" width="34" height="22" aria-hidden="true"><path d="M33 11c0-1.6-2-2.4-4-2.4h-7L15 1h-3l3 7.6H8L5 5H2l2 6-2 6h3l3-3.6h7L12 21h3l7-7.6h7c2 0 4-.8 4-2.4z" fill="#f2b134" /></svg>';
         truck.style.left = `${x0}px`; truck.style.top = `${y0}px`;
         if (x1 < x0) truck.firstChild.style.transform = 'scaleX(-1)';
         // transform only, so it keeps rolling while the town is being built

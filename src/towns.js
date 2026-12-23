@@ -49,32 +49,43 @@ export const TOWNS = {
     businesses: ["Dusty's Tavern", 'The Rusty Anchor', 'Hendrix Auto Body', 'Tri-County Warehouse', 'Mercy Clinic',
       'Lakeview Apartments', 'Starlite Motel', "Rosie's Diner", 'Quick Stop', 'Hometown Hardware', 'Iron Works Gym', 'Sunrise Plastics'],
     fields: [],
-    marina: { name: 'Lakeside Marina', piers: 3 },
+    marina: {
+      name: 'Lakeside Marina', piers: 3, rows: 6, water: { x: 620, maxZ: 980 }, body: 'lake',
+      road: 'Marina Rd', address: '1 Marina Rd', where: 'north end of Cedar St', open: [7, 19],
+      keeper: 'Dockmaster', recovery: 'Bayside Recovery', liveaboards: true,
+      sign: 'LAKESIDE MARINA', hours: 'OPEN 7-7', wall: 0xc9c0a6, roof: 0x2c4a63,
+    },
     landmark: 'watertower',
     grass: 0x95c060, crops: [0x86ad54, 0x9dbb62, 0x7a9c4a],
   },
   cedar: {
     id: 'cedar', name: 'Cedar Valley', prefix: 'cp', seed: 2203, blocks: 4,
-    blurb: 'Farm town. The grain elevator, the airfield and, for now, the flight school.',
+    blurb: 'Farm town. The grain silo, the airfield and a little marina on the reservoir.',
+    marina: {
+      name: 'Heron Point Bait & Boats', piers: 2, rows: 3, water: { x: 300, maxZ: 640 }, body: 'reservoir',
+      road: 'Reservoir Rd', address: '1 Reservoir Rd', where: 'out past the north end of Depot St', open: [6, 18],
+      keeper: 'Bait shop owner', recovery: 'Spillway Recovery', liveaboards: false,
+      sign: 'HERON POINT BAIT', hours: 'OPEN 6-6', wall: 0x9a5a44, roof: 0x3f5a3a, extra: 'LIVE BAIT',
+    },
     ns: ['Orchard St', 'Grange St', 'Depot St', 'Mill St', 'Prairie St'], ew: AVENUES,
     commercial: [[1, 1], [2, 1], [1, 2], [2, 2]],
     businesses: ['Valley Feed & Supply', 'The Grange Diner', 'The Pitchfork', 'Cedar Valley Co-op',
       'Harvest Motor Inn', 'Prairie View Apartments', 'Miller Grain Co.', 'Hometown Hardware'],
     fields: [[0, 0], [3, 3], [0, 3]],
     airfield: true,
-    school: true,   // the flight school moves to Westfield once flights can be carried between towns
     landmark: 'silo',
     grass: 0xaab85c, crops: [0xc9b24e, 0x8a6a42, 0x6f9a3c, 0xd8c377],
     walls: [0xeeebe2, 0xe6dcc3, 0x9c4f41, 0xcbb072, 0x8fa68e],
   },
   westfield: {
     id: 'westfield', name: 'Westfield', prefix: 'wp', seed: 3119, blocks: 4,
-    blurb: 'Newer houses and a brick main street.',
+    blurb: 'Newer houses, a brick main street and the flight school.',
     ns: ['College St', 'Union St', 'Main St', 'Linden St', 'Grove St'], ew: AVENUES,
     commercial: [[1, 0], [2, 1], [1, 2], [2, 3]],
     businesses: ['Westfield Clinic', 'The Copper Tap', 'Maple Grove Apartments', 'Westfield Fitness',
       'Brick Oven Diner', 'Corner Market', 'Linden Motor Lodge', 'Grove Auto Body'],
     fields: [],
+    school: true,   // the flight school and its runway, west of the streets
     landmark: 'clocktower',
     grass: 0x86b866, crops: [0x78a85a, 0x8fbc70, 0x6c9a52],
     walls: [0x6f849c, 0xeeebe2, 0xa9b0b5, 0x49607c, 0xb98a68],
@@ -311,7 +322,7 @@ export function layoutTown(id) {
 export function sitePlaces(id) {
   const t = TOWNS[id], out = [];
   const place = (pid, name, kind, address, open) => out.push({ id: pid, name, kind, address, open, parking: [{}], witnesses: 0 });
-  if (t.marina) place('marina', t.marina.name, 'marina', '1 Marina Rd', [7, 19]);
+  if (t.marina) place('marina', t.marina.name, 'marina', t.marina.address, t.marina.open);
   if (t.airfield) {
     place('airstrip-fbo', 'Cedar Valley FBO', 'fbo', '1 Airport Rd', [7, 19]);
     place('airstrip-thangars', 'T-Hangars A1–A6', 'hangar', '3 Airport Rd', [0, 24]);
@@ -325,7 +336,7 @@ export function sitePlaces(id) {
 export function slipList(id) {
   const out = [], marina = TOWNS[id].marina;
   for (let p = 0; p < (marina?.piers || 0); p++) {
-    for (let k = 0; k < 6; k++) for (const side of [-1, 1]) out.push({ id: `${'ABC'[p]}-${k * 2 + (side < 0 ? 1 : 2)}`, idx: out.length });
+    for (let k = 0; k < marina.rows; k++) for (const side of [-1, 1]) out.push({ id: `${'ABC'[p]}-${k * 2 + (side < 0 ? 1 : 2)}`, idx: out.length });
   }
   return out;
 }
@@ -347,8 +358,8 @@ export function townView(id) {
 export function townOfPlace(id, hint = HOME_TOWN) {
   const t = Object.values(TOWNS).find((x) => new RegExp(`^${x.prefix}\\d+$`).test(id));
   if (t) return t.id;
-  if (id?.startsWith('airstrip') || id === 'flightschool') return 'cedar';
-  if (id === 'marina') return HOME_TOWN;
+  if (id?.startsWith('airstrip')) return 'cedar';
+  if (id === 'flightschool') return 'westfield';
   return hint;
 }
 
@@ -378,7 +389,7 @@ export function knownTown(job) {
 // ---------------- Which town a new file is in ----------------
 export function pickTown(kind, rng, state) {
   if (kind === 'plane') return 'cedar';                              // the parked planes are at its field
-  if (kind === 'boat') return HOME_TOWN;                             // the only marina, so far
+  if (kind === 'boat') return rng() < 0.65 ? HOME_TOWN : 'cedar';    // the two towns with water
   const r = rng();
   if (!state.upgrades?.ownTruck) return (state.jobsDone || 0) >= 3 && r < 0.2 ? (r < 0.1 ? 'cedar' : 'westfield') : HOME_TOWN;
   return r < 0.5 ? HOME_TOWN : r < 0.75 ? 'cedar' : 'westfield';

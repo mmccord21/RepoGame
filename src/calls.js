@@ -29,7 +29,8 @@ export function makeClue(job, world, rng) {
   const P = (id) => world.places.find((p) => p.id === id);
   const d = job.debtor, { he, He, him, his, His } = pronouns(d);
   if (job.kind === 'boat') {
-    if (rng() < 0.4) return { text: `${He} posts pictures of it on the lake every weekend. Lakeside Marina, I'd bet, but don't quote me.`, lead: 'marina', note: `${d.first} posts weekend pictures on the lake. Probably keeps it at Lakeside Marina.` };
+    const M = TOWNS[job.town || HOME_TOWN].marina;
+    if (rng() < 0.4) return { text: `${He} posts pictures of it out on the ${M.body} every weekend. ${M.name}, I'd bet, but don't quote me.`, lead: 'marina', note: `${d.first} posts weekend pictures on the water. Probably keeps it at ${M.name}.` };
     return { text: `${He} keeps it on the water somewhere. The neighbors will know where. People love talking about other people's boats.`, note: `Boat is somewhere on the lake. Neighbors may know.` };
   }
   const work = P(job.places.work), home = P(job.places.listedHome);

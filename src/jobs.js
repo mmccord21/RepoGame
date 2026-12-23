@@ -4,7 +4,7 @@
 
 import { CAR_MODELS, CAR_COLORS } from './models.js';
 import { trustOf, trustMultiplier } from './company.js';
-import { TOWNS } from './towns.js';
+import { TOWNS, HOME_TOWN } from './towns.js';
 
 const FIRST = ['Darrell', 'Kyle', 'Tanya', 'Brent', 'Marcus', 'Shawna', 'Travis', 'Dale', 'Crystal', 'Wade',
   'Lonnie', 'Brandy', 'Curtis', 'Renee', 'Duane', 'Tiffany', 'Cody', 'Rhonda', 'Jared', 'Misty'];
@@ -91,13 +91,15 @@ function boatKnock(job, world, place, hours, rng) {
   const d = job.debtor, b = job.vehicle;
   const open = inHours(hours, place.open);
   const slip = world.lake?.slips[job.slipIdx];
+  const M = TOWNS[job.town || HOME_TOWN].marina;
   if (place.kind === 'marina') {
-    if (!open) return { speaker: 'Sign on the door', text: `LAKESIDE MARINA — office hours 7 AM–7 PM. Slips are on piers A, B and C. (Nobody's here to ask… but nobody's here to watch, either.)` };
-    if (job.slipKnown) return { speaker: 'Dockmaster', text: `"Told you already — slip ${slip.id}. Go on, I'm busy."` };
+    const at = (h) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`, piers = M.piers === 3 ? 'A, B and C' : 'A and B';
+    if (!open) return { speaker: 'Sign on the door', text: `${M.sign} — open ${at(M.open[0])}–${at(M.open[1])}. Slips are on piers ${piers}. (Nobody's here to ask… but nobody's here to watch, either.)` };
+    if (job.slipKnown) return { speaker: M.keeper, text: `"Told you already — slip ${slip.id}. Go on, I'm busy."` };
     job.slipKnown = true;
     learn(job, 'marina', `Boat's here, slip ${slip.id}`);
-    job.notes.push(`Dockmaster (for a $20 tip): "${b.name}" is in slip ${slip.id}.`);
-    return { speaker: 'Dockmaster', text: `"Slip numbers are private, friend." You slide him a twenty. "...${b.name}? Slip ${slip.id}. Behind on the slip fees too, for what it's worth. You didn't hear it from me."`, tip: 20 };
+    job.notes.push(`${M.keeper} (for a $20 tip): "${b.name}" is in slip ${slip.id}.`);
+    return { speaker: M.keeper, text: `"Slip numbers are private, friend." You slide over a twenty. "...${b.name}? Slip ${slip.id}. Behind on the slip fees too, for what it's worth. You didn't hear it from me."`, tip: 20 };
   }
   const home = place.id === job.places.residence || place.id === job.places.listedHome;
   if (home && debtorAt(job, world, hours) === place.id) {
@@ -108,9 +110,9 @@ function boatKnock(job, world, place, hours, rng) {
     if (!job.leads.includes('marina')) job.leads.push('marina');
     if (!job.slipKnown) learn(job, 'marina', 'Keeps the boat here');
     learn(job, place.id, home ? 'Owner lives here' : 'Owner works here');
-    const note = `${d.first} keeps the boat "${b.name}" at Lakeside Marina (north end of Cedar St).`;
+    const note = `${d.first} keeps the boat "${b.name}" at ${M.name} (${M.where}).`;
     if (!job.notes.includes(note)) job.notes.push(note);
-    return { speaker: home ? 'Neighbor' : 'Coworker', text: `"${d.first}? Lives on that lake. Keeps a ${b.colorName.toLowerCase()} ${BOAT_TYPES[b.model].label} out at Lakeside Marina — '${b.name}', can't miss it. Dockmaster there knows every slip."` };
+    return { speaker: home ? 'Neighbor' : 'Coworker', text: `"${d.first}? Lives for that ${M.body}. Keeps a ${b.colorName.toLowerCase()} ${BOAT_TYPES[b.model].label} out at ${M.name} — '${b.name}', can't miss it. The ${M.keeper.toLowerCase()} there knows every slip."` };
   }
   return { speaker: place.kind === 'home' ? 'Resident' : 'Someone inside', text: pick(rng, [`"A boat? No idea, pal."`, `"Never heard of ${him(d)}."`, `"Try the marina, maybe?"`]) };
 }

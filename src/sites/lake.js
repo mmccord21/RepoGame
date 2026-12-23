@@ -25,10 +25,11 @@ export const lake = {
 
   build() {
     const world = G.world;
-    const L = world.lake = buildLake(G.scene, world);       // lake + marina north of town
+    const spec = world.def.marina;
+    const L = world.lake = buildLake(G.scene, world, spec);       // water + marina north of town
     const marina = world.places.find((p) => p.id === 'marina');
-    // Liveaboards and night fishermen hang around the marina after it closes...
-    marina.offHoursCrowd = (r) => 1 + (r() < 0.5 ? 1 : 0);
+    // Liveaboards and night fishermen hang around the big marina after it closes (nobody does at the small one)...
+    if (spec.liveaboards) marina.offHoursCrowd = (r) => 1 + (r() < 0.5 ? 1 : 0);
     // ...and out on the piers (everyone but the first person by day).
     marina.witnessSpot = (i, night, r) => {
       if (!(i > 0 || night)) return null;
@@ -233,9 +234,10 @@ function checkHull(sl) {
 
 // Noise while hot-wiring at the marina: office staff by day, liveaboards on the docks at night.
 function boatNoise() {
-  const h = G.state.hours, day = h >= 7 && h < 19;
+  const spec = G.world.def.marina;
+  const h = G.state.hours, day = h >= spec.open[0] && h < spec.open[1];
   const sl = G.world.lake.slips[G.state.job.slipIdx];
-  let rate = day ? 6 : 2, seen = 0;
+  let rate = day ? 6 : spec.liveaboards ? 2 : 1, seen = 0;
   const why = [day ? 'marina open' : 'marina closed'];
   for (const w of G.people) if (Math.hypot(w.x - sl.x, w.z - sl.z) < (day ? 45 : 22)) seen++;
   seen = Math.min(seen, 6);
@@ -330,7 +332,7 @@ function deliverBoat() {
   delivered = b.mesh;
   G.boating = null;
   backToTruck();
-  UI.toast('Bayside Recovery: "Nice and clean. We\'ll run you back to your truck."', 'money');
+  UI.toast(`${G.world.lake.recovery.name}: "Nice and clean. We'll run you back to your truck."`, 'money');
   startSettlement();
 }
 

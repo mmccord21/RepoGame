@@ -247,11 +247,12 @@ export function buildWorld(scene, townId) {
     const turn = Math.atan2(-Math.cos(a), -Math.sin(a)), cos = Math.cos(turn), sin = Math.sin(turn);
     hill.rotation.y = turn;
     hill.position.set(Math.cos(a) * d, 0, Math.sin(a) * d);
-    // Keep them off the town and out of the lake (water: x +-620, z 340..980).
+    // Keep them off the town and out of its water, if it has any.
     const touches = (test) => rim.some(([x, z]) => test(hill.position.x + x * cos + z * sin, hill.position.z - x * sin + z * cos));
     const inTown = (x, z) => Math.abs(x) < half + 12 && Math.abs(z) < half + 12;
-    const inLake = (x, z) => Math.abs(x) < 640 && z > 305 && z < 1000;
-    if (Math.sin(a) > 0.5 && touches(inLake)) hill.position.z = 1000 + r * 1.9;   // far shore
+    const water = town.marina?.water;
+    const inLake = (x, z) => !!water && Math.abs(x) < water.x + 20 && z > 305 && z < water.maxZ + 20;
+    if (Math.sin(a) > 0.5 && touches(inLake)) hill.position.z = water.maxZ + 20 + r * 1.9;   // far shore
     for (let n = 0; n < 40 && (touches(inTown) || touches(inLake)); n++) {
       hill.position.x += Math.cos(a) * 20; hill.position.z += Math.sin(a) * 20;
     }

@@ -51,6 +51,17 @@ export function depart(to) {
   location.reload();
 }
 
+// A repo flight from one town's field to another's: the same save-and-reload, with the airplane
+// (saved on the job by sites/planerepo.js) picked up again on approach at the other end.
+export function departByAir(to, min) {
+  const s = G.state, from = s.town;
+  s.trip = { air: true, from, to, fromName: TOWNS[from].name, toName: TOWNS[to].name, min, gas: 0 };
+  s.town = to;
+  G.leaving = true;
+  saveState(s);
+  location.reload();
+}
+
 // ---------------- Arriving ----------------
 // Gas and mishaps go on the case file (where a lender may pay them back) only if the drive was for the case.
 const forCase = (job, t) => !!job && (job.hooked ? t.to === HOME_TOWN : [t.from, t.to].includes(knownTown(job)));
@@ -64,7 +75,7 @@ export function arrive() {
   const here = (id) => townOfPlace(id, s.job?.town || s.town) === s.town;
   const wp = t.waypoint && here(t.waypoint) ? t.waypoint : s.job && !s.job.hooked ? [...s.job.leads].reverse().find(here) : null;
   if (wp) G.waypointId = wp;
-  const lines = [`${t.min} minutes on Highway 9.`];
+  const lines = [t.air ? `${t.min} minutes in the air. The runway is coming up.` : `${t.min} minutes on Highway 9.`];
   if (t.gas) {
     s.money -= t.gas;
     const onCase = forCase(s.job, t);
@@ -78,14 +89,14 @@ export function arrive() {
 
   const screen = document.getElementById('trip'), text = document.getElementById('tripText'), go = document.getElementById('tripGo');
   text.innerHTML = lines.join('<br>');
-  go.textContent = `Pull into ${t.toName}`;
+  go.textContent = t.air ? 'Take the controls' : `Pull into ${t.toName}`;
   go.classList.remove('hidden');
   const done = () => {
     removeEventListener('keydown', onKey);
     screen.classList.add('hidden');
     document.body.classList.remove('travelling');
     G.overlayOpen = false;
-    if (rng() < EVENT_CHANCE) roadEvent(t);
+    if (!t.air && rng() < EVENT_CHANCE) roadEvent(t);
   };
   const onKey = (e) => { if (e.code === 'Enter' || e.code === 'KeyE') done(); };
   go.onclick = done;

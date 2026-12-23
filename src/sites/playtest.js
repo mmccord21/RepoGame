@@ -13,8 +13,9 @@ import { depart } from '../travel.js';
 const SPOTS = {
   yard: { town: 'hollis', name: "Big Rick's yard", x: -80.5, z: -112 },
   marina: { town: 'hollis', name: 'Marina', x: 0, z: 300 },
+  reservoir: { town: 'cedar', name: 'Reservoir', x: 0, z: 300 },
   airfield: { town: 'cedar', name: 'Cedar Valley Airfield', x: 470, z: -55 },
-  school: { town: 'cedar', name: 'Flight school', x: -395, z: 0, rot: WESTFIELD.lot.rot },
+  school: { town: 'westfield', name: 'Flight school', x: -395, z: 0, rot: WESTFIELD.lot.rot },
 };
 // The spots in this town, and the drive to the others.
 const places = () => Object.entries(SPOTS).filter(([, s]) => s.town === G.state.town).map(([id, s]) => button('ptGo', s.name, id)).join('')

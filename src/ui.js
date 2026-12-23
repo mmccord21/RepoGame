@@ -119,11 +119,11 @@ export function updateHUD() {
   let obj = '';
   if (!job) obj = G.call?.stage === 'ring' ? '<b>Phone\'s ringing.</b><br>Y to answer.' : `<b>No active case.</b><br>${G.state.offers?.length ? 'Voicemail waiting: phone (Tab) → Jobs.' : 'Wait for a call, or phone (Tab) → Jobs to ask for work.'}`;
   else if (G.sites.some((st) => (obj = st.objective?.(job) || ''))) { /* a site owns this case's objective (planes) */ }
-  else if (job.hooked && job.kind === 'boat') obj = `<b>You've got the boat!</b> Run "${job.vehicle.name}" to Bayside Recovery on the east shore. Lake patrol will chase if anyone saw you.`;
+  else if (job.hooked && job.kind === 'boat') obj = `<b>You've got the boat!</b> Run "${job.vehicle.name}" to ${TOWNS[job.town || HOME_TOWN].marina.recovery} on the east shore. Lake patrol will chase if anyone saw you.`;
   else if (job.hooked) obj = `<b>Hooked!</b> Tow the ${job.vehicle.desc} to Big Rick's impound lot${s.town === HOME_TOWN ? '' : ' in Port Hollis (Highway 9)'}.`;
   else {
     obj = `<b>Find:</b> ${job.vehicle.desc}<br><span class="plate">${job.vehicle.plate}</span>`;
-    if (job.kind === 'boat') obj += job.slipKnown ? `<br><span class="dim">Slip ${slipList(job.town || HOME_TOWN)[job.slipIdx].id} at Lakeside Marina</span>` : `<br><span class="dim">Which marina? Which slip? Ask around.</span>`;
+    if (job.kind === 'boat') obj += job.slipKnown ? `<br><span class="dim">Slip ${slipList(job.town || HOME_TOWN)[job.slipIdx].id} at ${TOWNS[job.town || HOME_TOWN].marina.name}</span>` : `<br><span class="dim">Which marina? Which slip? Ask around.</span>`;
     const town = knownTown(job);
     if (town && town !== s.town) obj += `<br><span class="warn">In ${TOWNS[town].name}: take Highway 9</span>`;
     obj += `<br><span class="dim">Debtor: ${job.debtor.name}</span>`;
@@ -226,7 +226,8 @@ function drawWorldShapes(ctx, px, labels) {
     ctx.fillStyle = '#2b5a73'; ctx.fillRect(w.minX, w.minZ, w.maxX - w.minX, w.maxZ - w.minZ);
     ctx.fillStyle = '#9b7b55';
     for (const r of lake.walkRects) ctx.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
-    ctx.fillStyle = '#4d6b30'; ctx.fillRect(lake.recovery.dock.x + 12, lake.recovery.dock.z - 60, 100, 120);
+    const y = lake.recovery.yard;
+    ctx.fillStyle = '#4d6b30'; ctx.fillRect(y.minX, y.minZ, y.w, y.d);
   }
   for (const p of G.world.places) {
     const l = p.lot;
