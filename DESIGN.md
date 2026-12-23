@@ -256,7 +256,7 @@ Planned as three waves so several agents can work at once, each on its own git b
 
 *Can run alongside Phase C:* Phase E business pieces (negotiation memory, rival firms, specialist crew) in `company.js`/`calls.js`, once the plane case data work is merged, and §9 presentation touches (title card, end card, talking-head captions).
 
-**Towns and travel** — proposed 2026-12-23, not built (§13): three small towns in place of the one big map, with highway trips between them
+**Towns and travel** — three small towns with highway trips between them (§13). Stage 1 ✅ 2026-12-23; stage 2 (Cedar Valley's marina) and stage 3 (flight school to Westfield) not built.
 
 **Phase D — Regional airport**
 - Pretexts and disguises, tower radio, hangar rows, FBO staff with routines
@@ -308,20 +308,25 @@ This game happens **at night, in parking lots, hangars and marinas**. That's a g
 
 ---
 
-## 13. Towns and travel (proposed, not built)
+## 13. Towns and travel
 
-The one big map becomes three small towns you drive between. A fourth, a small city with a regional airport and tower, comes with Phase D.
+The one big map is now three small towns you drive between. A fourth, a small city with a regional airport and tower, comes with Phase D.
 
-| Town | What's there | Water | Air |
-|---|---|---|---|
-| **Port Hollis** (home; placeholder name) | Big Rick's yard, car repos, most of the shops | Lakeside Marina (36 slips) and the Bayside Recovery dock | — |
-| **Cedar Valley** (farm town) | Farm supply, diner, pickups, a grain silo | A second, small marina on a reservoir: about 12 slips, a bait shop, nobody on duty at night, its own recovery dock | Cedar Valley Airfield |
-| **Westfield** (flight school town) | Newer houses, a brick main street | None yet | Flight school field, where planes are delivered |
+| Town | What's there now | Still to come |
+|---|---|---|
+| **Port Hollis** (home; placeholder name) | Big Rick's yard, most of the shops, Lakeside Marina and the Bayside Recovery dock, a water tower | — |
+| **Cedar Valley** (farm town) | Farm blocks with barns, a grain silo, Cedar Valley Airfield, and for now the flight school field | A small marina on a reservoir (stage 2): about 12 slips, a bait shop, nobody on duty at night, its own recovery dock |
+| **Westfield** (college-side town) | Newer houses, its own shops, a clock tower | The flight school field (stage 3) |
 
-Each town is 4×4 blocks (today's map is 6×6), with its own colors, mix of shops and one landmark you can see from the road.
+Each town is 4×4 blocks (the old map was 6×6), with its own street names, wall colours, mix of shops and one landmark.
+
+### Stages
+1. ✅ Three towns, highway travel with trip events, jobs in other towns with a travel premium, old saves loading.
+2. Cedar Valley's marina. Boat files stay in Port Hollis until then.
+3. The flight school moves to Westfield. Planes take off at Cedar Valley, the cruise plays as a short trip screen with events (fuel, weather, a warning light), then you take over on approach and land at Westfield (the time-compressed cruise from §10).
 
 ### Highway travel
-- Drive out onto the highway at the edge of town. A "Where to?" card shows the time and the gas. A trip screen moves your truck across a small regional map while the clock runs, and you arrive at the other town's highway entrance.
+Drive out down Highway 9 at the edge of town. A card asks where to, with the time and gas; a trip screen covers loading the next town.
 
 | Trip | Time | Gas |
 |---|---|---|
@@ -329,20 +334,36 @@ Each town is 4×4 blocks (today's map is 6×6), with its own colors, mix of shop
 | Port Hollis ↔ Westfield | 50 min | $72 |
 | Cedar Valley ↔ Westfield | 70 min | $96 |
 
-- Gas uses today's $1.60/km. You pay it on your own truck; Rick pays on his. It goes on the case P&L as travel, so a lender's expense allowance can cover it.
-- About one trip in four has an event: a flat tire (change it, or pay roadside help), an angry debtor on your bumper while you tow (talk, floor it, or call the sheriff), or a tip from a gas station clerk.
+- Gas is $1.60/km on your own truck; Rick pays on his. A drive for the case goes on its P&L as travel, so a lender's expense allowance can cover it; any other drive goes in the day's books.
+- About one trip in four has an event: a flat tire, an angry debtor on your bumper while you tow, or a tip from a gas station clerk.
+- You can't leave while you're being chased.
 
 ### Jobs
-- Every file belongs to a town. The call says which, how long the drive is and what gas will cost. Out-of-town files pay a travel premium.
-- Rick's early jobs stay near home. With your own truck, about half are out of town.
-- On harder files the debtor may have moved to another town; knocking finds out.
-- **Cars:** tow them down the highway to Rick's yard. **Boats:** deliver to the recovery dock on the same water. **Planes:** take off at Cedar Valley, the cruise plays as a short trip screen with events (fuel, weather, a warning light), then you take over on approach and land at Westfield. This is the time-compressed cruise from §10.
+- Every file belongs to a town. An out-of-town call says which and how long the drive is, and its fee includes money for the drive.
+- Rick's cars stay mostly near home. With your own truck, about half of car files are out of town. Boat files are in Port Hollis and plane files in Cedar Valley.
+- On harder car files the address on record can be in a town the debtor has left: knocking there sends you on.
+- The GPS points to the highway when what you're after is elsewhere. Cars are towed back to Rick's.
 
-### Performance and old saves
-- Only the town you are in is built, drawn and updated. The others are just data (addresses, people) until you arrive. Today on High a town street takes about 450–690 draw calls, 2.7M triangles and 7–9 ms a frame; the target is the same or lower.
-- Old saves load. The open job and voicemails move into the new towns (cars and boats to Port Hollis, planes to Cedar Valley), and the case file notes the new addresses.
+### How it is built
+- `towns.js` holds each town's description and layout as pure data, so a file can be written for a town that isn't built. `world.js` draws the current one.
+- Only the town you're in is built, drawn and updated. Leaving saves the game and reloads the page into the next town.
+- Old saves load: `migrate.js` moves the open case and voicemails into the new towns (cars and boats to Port Hollis, planes to Cedar Valley), and the case file notes the new addresses.
 
-### What gets worse
-- Flight school lessons mean a drive to Westfield each visit.
+### Performance
+High preset, 1024×768, 10:00, one machine. Draw calls include the shadow pass; ms is render time per frame.
+
+| View | Calls before → after | ms before → after |
+|---|---|---|
+| Rick's yard (not the same angle) | 447 → 474 | 7.4 → 5.8 |
+| A side street | 558 → 526 | 8.1 → 5.3 |
+| The main street | 687 → 423 | 8.6 → 4.7 |
+| The marina | 576 → 466 | 6.6 → 4.1 |
+| Cedar Valley Airfield | 585 → 508 | 5.8 → 5.4 |
+| Flight school | 321 → 256 | 4.7 → 4.2 |
+
+Streets in Cedar Valley and Westfield: 369–640 calls, 4.8–5.7 ms. Triangles on town streets fell from about 2.7M to 2.4M. Ambient traffic is 0.4× the preset's count, which keeps the old density on a third of the streets.
+
+### What got worse
+- Flight school lessons will mean a drive to Westfield each visit (stage 3).
 - Less street in each town: fewer places to hunt for a car and shorter police chases.
-- You no longer fly over your own town on the way to Westfield.
+- Changing towns is a page reload of a few seconds.

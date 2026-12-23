@@ -2,6 +2,7 @@
 // the houses and yards, the storefronts and parking lots, Big Rick's yard and the street furniture
 // (src/scenery/), and runs the birds.
 import { G, mulberry32 } from '../game.js';
+import { TOWNS, HOME_TOWN, tripBetween } from '../towns.js';
 import { makeMaterials, Builder } from '../scenery/kit.js';
 import { SignAtlas, label } from '../scenery/signs.js';
 import { buildHouse, STYLES, WALLS, ROOFS } from '../scenery/houses.js';
@@ -36,7 +37,7 @@ function useBlock(b, i, j) {
   b.chunk(`${i},${j}`, x0 + BLOCK / 2, z0 + BLOCK / 2);
   return { x0, z0, x1: x0 + BLOCK, z1: z0 + BLOCK };
 }
-const blockAt = (v) => Math.max(0, Math.min(5, Math.floor((v - G.world.roadC[0]) / PITCH)));
+const blockAt = (v) => Math.max(0, Math.min(G.world.roadC.length - 2, Math.floor((v - G.world.roadC[0]) / PITCH)));
 
 // ---------------- Houses and yards ----------------
 function houses(b, atlas) {
@@ -54,7 +55,7 @@ function houses(b, atlas) {
     const side = `${block},${s}`;
     if (!rows.has(side)) {
       const r = mulberry32(900 + blockNo * 10 + (s > 0 ? 1 : 2));
-      rows.set(side, { styles: shuffled(STYLES, r), walls: shuffled(WALLS, r) });
+      rows.set(side, { styles: shuffled(STYLES, r), walls: shuffled(world.def.walls || WALLS, r) });
     }
     const row = rows.get(side), rnd = mulberry32(5000 + blockNo * 100 + k * 2 + (s > 0 ? 0 : 1));
     const style = row.styles[k], wall = row.walls[k], roof = ROOFS[Math.floor(rnd() * ROOFS.length)];
@@ -97,8 +98,30 @@ function businesses(b, atlas) {
       collide(Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs));
     });
   });
-  useBlock(b, 0, 0);
-  buildImpound(b, atlas, world.yard, mulberry32(8000), (f) => collide(...f));
+  if (world.yard) {
+    useBlock(b, 0, 0);
+    buildImpound(b, atlas, world.yard, mulberry32(8000), (f) => collide(...f));
+  }
+}
+
+// The highway: the town's welcome sign for drivers coming in, and where the road goes on the way out.
+function highwaySigns(b, atlas) {
+  const world = G.world, here = world.def;
+  b.chunk('highway', 0, -215);
+  b.frame();
+  const board = (key, x, z, rot, w, h) => {
+    for (const dx of [-w / 2 + 0.5, w / 2 - 0.5]) {
+      b.box('paint', x + dx, 1.7, z, 0.24, 3.4, 0.24, 0x55585e);
+      post(x + dx, z, 0.2);
+    }
+    b.box('paint', x, 3.4 + h / 2, z, w + 0.2, h + 0.2, 0.18, 0x2f3338, { bottom: true });
+    label(b, atlas, key, x, 3.4 + h / 2, z + Math.cos(rot) * 0.1, rot, w, h, 0.5);
+  };
+  const welcome = atlas.board(`Welcome to ${here.name}`, { bg: '#24503a', fg: '#f4f1e6', serif: true, sub: here.id === HOME_TOWN ? 'BOATS  ·  BAIT  ·  BIG RICK\'S TOWING' : here.blurb.split('.')[0].toUpperCase() });
+  board(welcome, -14, -204, Math.PI, 9.6, 2.4);
+  const others = Object.values(TOWNS).filter((t) => t.id !== here.id);
+  const exit = atlas.board('HIGHWAY 9', { bg: '#1f6b45', fg: '#ffffff', sub: others.map((t) => `${t.name.toUpperCase()} ${tripBetween(here.id, t.id).min} MIN`).join('  ·  ') });
+  board(exit, 14, -196, 0, 9.6, 2.4);
 }
 
 // ---------------- Streets ----------------
@@ -113,7 +136,7 @@ function streets(b, atlas) {
     const { x0, z0, z1 } = useBlock(b, i, j);
     const cuts = { north: [], south: [], east: [], west: [] };
     const cz = z0 + BLOCK / 2;
-    if (i === 0 && j === 0) cuts.east.push([cz - 8.5, cz + 8.5]);
+    if (world.yard && i === 0 && j === 0) cuts.east.push([cz - 8.5, cz + 8.5]);
     else if (commercial.has(`${i},${j}`)) {
       for (const side of ['east', 'west']) cuts[side].push([z0 + 9, z0 + 16], [cz - 3.5, cz + 3.5], [z1 - 16, z1 - 9]);
     } else {
@@ -142,7 +165,7 @@ function streets(b, atlas) {
 
   // hydrants, on the north-south sidewalks (no driveways there)
   for (let i = 0; i < last; i++) for (let j = 0; j < last; j++) {
-    if (i === 0 && j === 0) continue;
+    if (world.yard && i === 0 && j === 0) continue;
     const { x0, z0 } = useBlock(b, i, j);
     const x = (i + j) % 2 ? x0 + 0.8 : x0 + BLOCK - 0.8, z = z0 + 24;
     Street.hydrant(b, x, z);
@@ -194,6 +217,7 @@ function build() {
   houses(b, atlas);
   businesses(b, atlas);
   const wires = streets(b, atlas);
+  highwaySigns(b, atlas);
   const built = b.build(mats);
   built.group.name = 'scenery';
   built.group.add(wires);

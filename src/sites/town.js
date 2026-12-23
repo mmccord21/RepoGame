@@ -74,7 +74,7 @@ export const town = {
   // Success: the recovered car goes into the impound lot.
   onJobEnd(success) {
     const s = G.state;
-    if (success && G.target) {
+    if (success && G.target && G.impound) {
       const impound = G.impound;
       const spot = impound.parking[s.jobsDone % impound.parking.length];
       const c = G.target;
@@ -136,7 +136,8 @@ function populateTown(seed) {
   for (let i = spots.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [spots[i], spots[j]] = [spots[j], spots[i]]; }
   const models = Object.keys(CAR_MODELS);
   let n = 0;
-  const carJob = job && job.kind !== 'boat' && job.kind !== 'plane';   // boats and planes are handled by their own sites
+  // boats and planes are handled by their own sites; a car in another town isn't here unless you towed it in
+  const carJob = job && job.kind !== 'boat' && job.kind !== 'plane' && (job.hooked || !job.town || job.town === G.state.town);
   const decoys = carJob && !job.hooked ? 3 : 0;
   for (const { p, s } of spots) {
     if (n >= G.quality.parked) break;
@@ -496,7 +497,7 @@ function completeHook() {
   for (const u of prep.used) { job.fixed[u.problem] = true; job.notes.push(`${Prep.PROBLEMS[u.problem].label}: handled with the ${Prep.KIT[u.tool].name.toLowerCase()}.`); }
   for (const k of Prep.openProblems(job)) { job.fixed[k] = true; job.notes.push(`${Prep.PROBLEMS[k].label}: had to ${Prep.PROBLEMS[k].bruteVerb}.`); }
   job.notes.push(`Hooked at ${G.target.place?.name || 'scene'} (${fmt()}).`);
-  UI.toast('Hooked! Get it to Big Rick\'s impound lot.', 'money');
+  UI.toast(G.impound ? 'Hooked! Get it to Big Rick\'s impound lot.' : 'Hooked! Take Highway 9 back to Rick\'s in Port Hollis.', 'money');
   if (job.twists?.pet) UI.toast(`Wait... is that ${job.twists.pet} in the back seat?`, 'bad');
   G.waypointId = null;
   saveState(G.state);
@@ -652,7 +653,9 @@ function spawnTraffic() {
   G.traffic = [];
   const models = Object.keys(CAR_MODELS).filter((m) => hasVehicle(m));
   if (!models.length) return;
-  for (let i = 0; i < G.quality.traffic; i++) {
+  // A town has about a third of the streets the old single map did: the preset's count is scaled
+  // to keep the same traffic on the road (and the same draw calls).
+  for (let i = 0, n = Math.round(G.quality.traffic * 0.4); i < n; i++) {
     const model = models[Math.floor(rng() * models.length)];
     const col = CAR_COLORS[Math.floor(rng() * CAR_COLORS.length)];
     const mesh = makeCarGLB({ model, color: col.hex, plate: makePlate(rng), lod: true });

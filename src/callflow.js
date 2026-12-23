@@ -1,5 +1,6 @@
 // Incoming calls: the bank rings with a file. Ringing, answering, negotiating, voicemail.
 // The talk itself (lines, offers, counter-offers) lives in calls.js.
+import { jobWorld } from './towns.js';
 import { payoutFor } from './jobs.js';
 import * as Calls from './calls.js';
 import { saveState } from './state.js';
@@ -62,7 +63,7 @@ export function openCall(job, mode) {
   // Files saved before calls existed have no value/percentage/clue yet: fill them in.
   Calls.ensureTerms(job, rng);
   job.behind ||= 3 + Math.floor(rng() * 5);
-  job.clue ||= Calls.makeClue(job, G.world, rng);
+  job.clue ||= Calls.makeClue(job, jobWorld(job, G.world), rng);
   if (G.phoneOpen) UI.closePhone();
   if (G.mapOpen) toggleMap();
   G.call = { job, mode, stage: 'talk', lines: Calls.openingLines(job, G.state, mode), countered: false };

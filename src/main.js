@@ -1,6 +1,8 @@
 // Bootstrap, input, the game loop and the glue between the shared systems and the sites.
 // Sites (town, lake, ...) live in src/sites/; see src/sites/index.js for how to add one.
 import { buildWorld } from './world.js';
+import { TOWNS, HOME_TOWN, townView } from './towns.js';
+import { arrive, updateHighway, awayWaypoint, roadEvent, depart } from './travel.js';
 import { generateJob } from './jobs.js';
 import * as Calls from './calls.js';
 import * as Prep from './prep.js';
@@ -18,14 +20,17 @@ import { buildTruck, initPlayer, updatePlayer, updateTruckLights, toggleOnFoot, 
 import { refreshPeople, animatePeople } from './crowd.js';
 import { startJob, ensureOffers, callSpecialist, closeBooks, checkDeadline, updateCompany, pullCase, doorPrompt, passTime } from './casework.js';
 import { toggleMap, updateCalls, answerCall, declineCall, callAction, openCall, debugRing } from './callflow.js';
-import { SITES } from './sites/index.js';
+import { sitesFor } from './sites/index.js';
 import * as Town from './sites/town.js';
 
 // ---------------- World + sites ----------------
 G.scene = scene; G.camera = camera;
 G.state = loadState();
-G.sites = SITES;
-const world = G.world = buildWorld(scene, mulberry32(1337)); // fixed town layout
+if (!TOWNS[G.state.town]) G.state.town = HOME_TOWN;
+const world = G.world = buildWorld(scene, G.state.town);     // only the town you're in (fixed layouts)
+const SITES = G.sites = sitesFor(world.def);
+// Jobs are written for any town: this one as built, the others from their layouts.
+world.forTown = (id) => (id === world.town ? world : townView(id));
 for (const site of SITES) site.build?.();
 bakeStatic(scene, (o) => o.userData.keepUnbaked);    // merge static meshes → few draw calls
 // Swap the placeholder blob trees for realistic procedural ones (falls back to blobs on error).
@@ -34,7 +39,9 @@ try {
   for (const m of world.treeMeshes) m.visible = false;
   window.__trees = G.trees;
 } catch (e) { console.warn('Procedural trees failed; keeping simple trees.', e); }
-G.placeById = Object.fromEntries(world.places.map((p) => [p.id, p]));
+// Every town's places by id, for names in the case file; this town's built ones win.
+G.placeById = Object.fromEntries([...Object.keys(TOWNS).flatMap((id) => townView(id).places), ...world.places].map((p) => [p.id, p]));
+G.awayWaypoint = awayWaypoint;
 G.impound = world.places.find((p) => p.kind === 'impound');
 
 window.G = G; // handy for debugging
@@ -42,7 +49,7 @@ Prep.ensureKit(G.state);
 G.gfx = gfx;
 G.applyQuality = applyQuality;
 applyQuality();
-G.debug = { noiseRate: () => Town.noiseRate(), hookDuration: () => Town.hookDuration(), renderer, get composer() { return composer; }, get bloom() { return bloom; }, get trees() { return G.trees; }, ring: debugRing };
+G.debug = { noiseRate: () => Town.noiseRate(), hookDuration: () => Town.hookDuration(), renderer, get composer() { return composer; }, get bloom() { return bloom; }, get trees() { return G.trees; }, ring: debugRing, travel: depart, road: (kind) => roadEvent(null, kind) };
 
 buildTruck();
 initPlayer();
@@ -236,12 +243,14 @@ function frame(now) {
   last = now;
   const t = now / 1000;
 
+  if (G.leaving) return;          // on the way to another town: the page is about to reload
   if (started) {
     const paused = G.phoneOpen || G.mapOpen || G.callOpen || G.cardOpen || G.overlayOpen;
     if (!paused) {
       updatePlayer(dt);
       for (const site of SITES) site.updateRide?.(dt);
       updateSite();
+      updateHighway();
       updateTime(dt);
       updateCalls(dt);
       G.prompt = G.dialogOpen ? null : G.mode === 'foot' ? footPrompt() : piloting() ? null : truckPrompt();
@@ -272,7 +281,11 @@ function frame(now) {
 // ---------------- Start ----------------
 world.setTimeOfDay(G.state.hours);
 function begin(fresh) {
-  if (fresh) { resetState(); G.state = newState(); }
+  if (fresh) {
+    resetState(); G.state = newState();
+    // A new career starts at home: if another town is built, start over there.
+    if (world.town !== HOME_TOWN) { saveState(G.state); location.reload(); return; }
+  }
   Prep.ensureKit(G.state);
   if (G.state.job) { Prep.rollCase(G.state.job, rng); G.state.job.settling = false; }
   document.getElementById('title').classList.add('hidden');
@@ -280,7 +293,8 @@ function begin(fresh) {
   started = true;
   buildTruck();
   const truck = G.truck;
-  if (fresh || !G.state.introSeen) { truck.x = world.spawn.x; truck.z = world.spawn.z; truck.rot = world.spawn.rot; truck.sync(); }
+  const start = G.state.trip ? world.arrive : fresh || !G.state.introSeen ? world.spawn : null;
+  if (start) { truck.x = start.x; truck.z = start.z; truck.rot = start.rot; truck.sync(); }
   ensureOffers();
   if (G.state.job && !G.state.job.deadline) G.state.job.deadline = G.state.day + 3;
   Biz.ensureCompany(G.state);
@@ -291,6 +305,7 @@ function begin(fresh) {
   if (!G.state.introSeen) {
     G.state.introSeen = true;
     const first = generateJob(world, rng, { client: 'rick', tier: 1 });
+    first.town = world.town;
     Calls.ensureTerms(first, rng);
     startJob(first);
     UI.showDialog('Big Rick (phone)', `"Hey, it's Rick. My night guy quit on me, so you're up. Take my truck — I keep 60%, you keep 40%, that's the deal. First one's easy: ${first.debtor.name}, ${first.vehicle.desc}, plate ${first.vehicle.plate}. Last address I got is ${G.placeById[first.places.listedHome].name}. Find it, run the plate, hook it, bring it back here. Don't get punched."`);
@@ -310,7 +325,8 @@ Promise.all([
 ]).then(() => {
   btns[0].textContent = startLabel;
   btns.forEach((b) => { b.disabled = false; });
-  populateSites(Math.floor(rng() * 1e9)); // show real cars on the title fly-over
+  if (G.state.trip) { begin(false); arrive(); }         // off the highway: straight back into the game
+  else populateSites(Math.floor(rng() * 1e9));          // show real cars on the title fly-over
 });
 document.getElementById('btnStart').addEventListener('click', () => begin(false));
 document.getElementById('btnNew').addEventListener('click', () => begin(true));

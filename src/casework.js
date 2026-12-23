@@ -8,6 +8,7 @@ import * as Prep from './prep.js';
 import { saveState } from './state.js';
 import * as UI from './ui.js';
 import * as Biz from './company.js';
+import { jobWorld, findPlace } from './towns.js';
 import { G, rng, fmt, chasing, populateSites } from './game.js';
 import { backToTruck } from './player.js';
 import { openCall } from './callflow.js';
@@ -37,7 +38,7 @@ export function startJob(job) {
   }
   if (s.upgrades.skipTrace && !job.leads.includes(job.places.residence)) {
     job.leads.push(job.places.residence);
-    job.notes.push(`Skip-trace hit: utility hookup for ${job.debtor.name} at ${G.placeById[job.places.residence].name}.`);
+    job.notes.push(`Skip-trace hit: utility hookup for ${job.debtor.name} at ${findPlace(G.world, job.places.residence, job.town).label}.`);
   }
   s.offers = (s.offers || []).filter((o) => o !== job && o.id !== job.id);
   // A lender who agreed to advance travel money pays it when you take the file (prep.settleExpenses squares it up).
@@ -226,13 +227,13 @@ export function talkAt(place) {
   if (!job) { UI.showDialog('Resident', '"Can I help you?" (You don\'t have an active case.)'); return; }
   const before = job.leads.length;
   const after = G.sites.map((site) => site.beforeKnock?.(job)).filter(Boolean);
-  const r = knock(job, G.world, place, s.hours, rng);
+  const r = knock(job, jobWorld(job, G.world), place, s.hours, rng);
   UI.showDialog(r.speaker, r.text);
   if (r.tip) { s.money -= r.tip; Prep.addCost(job, 'Tips', r.tip); UI.toast(`−$${r.tip} (tip)`); }
   for (const f of after) f();
   if (job.leads.length > before) {
     const newest = job.leads[job.leads.length - 1];
-    UI.toast(`New lead: ${G.placeById[newest].name}`);
+    UI.toast(`New lead: ${findPlace(G.world, newest, job.town).label}`);
     G.waypointId = newest;
   }
   saveState(s);

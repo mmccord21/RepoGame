@@ -31,6 +31,8 @@ export const G = {
   waypointId: null, camYaw: 0, fastForward: false,
   waypointPos() {
     for (const site of this.sites) { const w = site.waypoint?.(); if (w) return w; }
+    const away = this.awayWaypoint?.();         // what you're after is in another town: the highway
+    if (away) return away;
     let p = null;
     if (this.waypointId) p = this.placeById[this.waypointId];
     else if (this.state.job?.hooked) p = this.impound;

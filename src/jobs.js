@@ -4,6 +4,7 @@
 
 import { CAR_MODELS, CAR_COLORS } from './models.js';
 import { trustOf, trustMultiplier } from './company.js';
+import { TOWNS } from './towns.js';
 
 const FIRST = ['Darrell', 'Kyle', 'Tanya', 'Brent', 'Marcus', 'Shawna', 'Travis', 'Dale', 'Crystal', 'Wade',
   'Lonnie', 'Brandy', 'Curtis', 'Renee', 'Duane', 'Tiffany', 'Cody', 'Rhonda', 'Jared', 'Misty'];
@@ -232,7 +233,8 @@ function makeDebtor(rng) {
 }
 
 // Build one job. `tier` 1..3 controls how twisty the recon is.
-export function generateJob(world, rng, { client = 'rick', tier = 1 } = {}) {
+export function generateJob(world, rng, { client = 'rick', tier = 1, listed = null } = {}) {
+  // `listed`: the address on file when it's in a town the debtor has since left.
   const P = world.places;
   const of = (...kinds) => P.filter((p) => kinds.includes(p.kind));
   const debtor = makeDebtor(rng);
@@ -244,8 +246,8 @@ export function generateJob(world, rng, { client = 'rick', tier = 1 } = {}) {
   const vehicle = { model, color: color.hex, colorName: color.name, year, plate: makePlate(rng),
     desc: `${color.name} ${year} ${CAR_MODELS[model].label}` };
 
-  const listedHome = pick(rng, of('home'));
-  const moved = tier >= 2 || rng() < 0.25;
+  const listedHome = listed || pick(rng, of('home'));
+  const moved = !!listed || tier >= 2 || rng() < 0.25;
   const residence = moved ? pick(rng, of('apartment', 'motel', 'home').filter((p) => p !== listedHome)) : listedHome;
   const work = pick(rng, of('work', 'store', 'diner', 'gym'));
   const hangout = pick(rng, of('bar'));
@@ -353,9 +355,10 @@ export function knock(job, world, place, hours, rng) {
   if (place.id === job.places.listedHome && job.moved) {
     learn(job, place.id, 'Listed address (moved out)');
     if (!job.roles?.[res.id]) learn(job, res.id, 'Car seen parked here');
-    addLead(job, res.id, `Neighbor at ${place.name}: ${d.first} moved out. Seen ${his(d)} ${job.vehicle.colorName.toLowerCase()} ${job.vehicle.model} at ${res.name}.`);
+    const over = job.listedTown ? ` over in ${TOWNS[job.town].name}` : '';
+    addLead(job, res.id, `Neighbor at ${place.name}: ${d.first} moved out. Seen ${his(d)} ${job.vehicle.colorName.toLowerCase()} ${job.vehicle.model} at ${res.name}${over}.`);
     if (!job.leads.includes(work.id) && rng() < 0.6) addLead(job, work.id, `Neighbor thinks ${d.first} works at ${work.name}.`);
-    return { speaker: 'Neighbor', text: `"${d.first}? Packed up and left a couple months back. Owes me forty bucks, too. I've seen that ${job.vehicle.colorName.toLowerCase()} ${job.vehicle.model} parked over at ${res.name} — try there."` };
+    return { speaker: 'Neighbor', text: `"${d.first}? Packed up and left a couple months back. Owes me forty bucks, too. I've seen that ${job.vehicle.colorName.toLowerCase()} ${job.vehicle.model} parked over at ${res.name}${over} — try there."` };
   }
 
   if (place.id === job.places.residence) {
