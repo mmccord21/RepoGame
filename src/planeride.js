@@ -16,7 +16,7 @@ export const CAM = [[16, 5], [30, 10], [6, 90]];   // chase camera [dist, height
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-export const kb = { pitch: 0, roll: 0, throttle: 0, flaps: 0 };
+export const kb = { pitch: 0, roll: 0, throttle: 0, flaps: 0, gear: true };   // gear: retractables, true = down
 let active = null;           // { plane, onBackspace, onKey }
 let savedFar = null, lastFogT = -1, hud = null;
 
@@ -35,7 +35,7 @@ export function rideProxy(plane) {
 // onKey(code) for any extra keys the site wants while flying.
 export function enterRide(plane, { throttle = 0, flaps = 0, onBackspace = null, onKey = null } = {}) {
   active = { plane, onBackspace, onKey };
-  kb.pitch = kb.roll = 0; kb.throttle = throttle; kb.flaps = flaps;
+  kb.pitch = kb.roll = 0; kb.throttle = throttle; kb.flaps = flaps; kb.gear = plane.gearDown ?? true;
   if (G.mode === 'foot') stowPlayer();
   G.mode = MODE; G.ride = rideProxy(plane);
   if (savedFar == null) savedFar = G.camera.far;
@@ -54,11 +54,11 @@ export const activePlane = () => (G.mode === MODE ? active?.plane || null : null
 export const flying = (plane) => G.mode === MODE && active?.plane === plane;
 
 // Keys → flight-model input. R/F throttle, W/S pitch, A/D roll (steer on the ground), Q/E rudder,
-// X/Z flaps (keydown below), Space brakes. A dialog on screen holds the controls neutral.
+// X/Z flaps and G gear (keydown below), Space brakes. A dialog on screen holds the controls neutral.
 export function readInput(dt) {
   const plane = active.plane;
   const k = (...c) => c.some((x) => keys[x]);
-  if (G.dialogOpen) return { throttle: kb.throttle, pitch: 0, roll: 0, rudder: 0, brake: plane.onGround ? 1 : 0, flaps: kb.flaps };
+  if (G.dialogOpen) return { throttle: kb.throttle, pitch: 0, roll: 0, rudder: 0, brake: plane.onGround ? 1 : 0, flaps: kb.flaps, gear: kb.gear };
   const up = k('KeyS', 'ArrowDown') ? 1 : 0, down = k('KeyW', 'ArrowUp') ? 1 : 0;
   const rollT = (k('KeyD', 'ArrowRight') ? 1 : 0) - (k('KeyA', 'ArrowLeft') ? 1 : 0);
   const ramp = (v, t, r) => (t === 0 ? v + (0 - v) * Math.min(1, dt * 8) : clamp(v + Math.sign(t - v) * r * dt, -1, 1));
@@ -67,13 +67,14 @@ export function readInput(dt) {
   if (k('KeyR')) kb.throttle = Math.min(1, kb.throttle + dt * 0.6);
   if (k('KeyF')) kb.throttle = Math.max(0, kb.throttle - dt * 0.6);
   const rudder = (k('KeyE') ? 1 : 0) - (k('KeyQ') ? 1 : 0) + (plane.onGround ? rollT : 0);
-  return { throttle: kb.throttle, pitch: kb.pitch, roll: plane.onGround ? 0 : kb.roll, rudder: clamp(rudder, -1, 1), brake: k('Space') ? 1 : 0, flaps: kb.flaps };
+  return { throttle: kb.throttle, pitch: kb.pitch, roll: plane.onGround ? 0 : kb.roll, rudder: clamp(rudder, -1, 1), brake: k('Space') ? 1 : 0, flaps: kb.flaps, gear: kb.gear };
 }
 
 addEventListener('keydown', (e) => {
   if (!active || G.mode !== MODE || G.phoneOpen || G.mapOpen || G.cardOpen || G.overlayOpen || e.repeat) return;
   if (e.code === 'KeyX') kb.flaps = Math.min(3, kb.flaps + 1);
   if (e.code === 'KeyZ') kb.flaps = Math.max(0, kb.flaps - 1);
+  if (e.code === 'KeyG' && active.plane.spec.retract && !active.plane.onGround) kb.gear = !kb.gear;
   if (e.code === 'Backspace' && active.onBackspace) { e.preventDefault(); active.onBackspace(); }
   active?.onKey?.(e.code, e);
 });
@@ -109,8 +110,9 @@ export function renderHud(plane, { title = '', right = '', text = '', extra = ''
   const hdg = Math.round(((s.heading / DEG + 720) % 360) / 10) * 10 || 360;   // -X reads 270
   const cells = [
     ['IAS', `${ias} kt`], ['ALT', `${alt} ft`], ['V/S', `${vs > 0 ? '+' : ''}${vs}`], ['HDG', String(hdg).padStart(3, '0')],
-    ['THR', `${Math.round(s.throttle * 100)}%`], ['FLAPS', `${s.flaps * 10}°`],
+    ['THR', `${Math.round(s.throttle * 100)}%`], ['FLAPS', s.hasFlaps ? `${s.flaps * 10}°` : '—'],
   ];
+  if (s.retract) cells.push(['GEAR', s.gearPos >= 1 ? 'DOWN' : s.gearPos <= 0 ? 'UP' : '…']);
   if (fuel) {
     const g = s.fuelGauge, low = g < plane.spec.fuelMax * 0.15;
     cells.push(['FUEL', `<span style="color:${low ? '#ff5a4a' : 'inherit'}">${g.toFixed(1)} gal</span>`]);
@@ -118,10 +120,11 @@ export function renderHud(plane, { title = '', right = '', text = '', extra = ''
   const html = cells.map(([k, v]) => `<div style="text-align:center"><div style="font-size:10px;color:#9fb0c2">${k}</div><div style="font-size:17px;font-weight:600">${v}</div></div>`).join('');
   let line = extra;
   if (s.stallWarning) line = '<span style="color:#ff5a4a;font-weight:700">STALL WARNING — nose down, power up</span>';
-  if (!s.engineRunning && !s.crashed && !s.onGround) line = '<span style="color:#ff5a4a;font-weight:700">ENGINE OUT — best glide ~65 kt, pick a field</span>';
+  if (s.retract && !s.onGround && s.gearPos < 0.6 && s.agl < 45 && s.vs < -0.5) line = '<span style="color:#ff5a4a;font-weight:700">GEAR UP — press G</span>';
+  if (!s.engineRunning && !s.crashed && !s.onGround) line = `<span style="color:#ff5a4a;font-weight:700">ENGINE OUT — best glide ~${Math.round(plane.spec.vApproach * KT)} kt, pick a field</span>`;
   hud.innerHTML = `<div style="display:flex;justify-content:space-between;color:#c9a227;font-size:11px;letter-spacing:1px;margin-bottom:4px"><span>${title.toUpperCase()}</span><span>${right}</span></div>
     <div style="font-size:14px;margin-bottom:6px">${text}</div>
     <div style="display:grid;grid-template-columns:repeat(${cells.length},1fr);gap:6px;margin-bottom:4px">${html}</div>
     <div style="min-height:18px">${line}</div>
-    <div style="font-size:11px;color:#8494a6;margin-top:4px">${footer ?? 'R/F throttle · W/S pitch · A/D roll / steer · Q/E rudder · X/Z flaps · Space brakes · C camera · Backspace end'}</div>`;
+    <div style="font-size:11px;color:#8494a6;margin-top:4px">${footer ?? 'R/F throttle · W/S pitch · A/D roll / steer · Q/E rudder · X/Z flaps · Space brakes · C camera · Backspace end'}${s.retract ? ' · G gear' : ''}</div>`;
 }

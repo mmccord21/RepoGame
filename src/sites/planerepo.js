@@ -29,12 +29,12 @@
 //             casework.startSettlement() runs the surprises and the P&L. A wreck loses the file;
 //             an off-airport landing in one piece means the lender trucks it out at your expense.
 import * as THREE from 'three';
-import { Plane, makeRunway, approachInfo, FT } from '../flight.js';
+import { Plane, makeRunway, approachInfo, specFor, SINGLE_PROP, FT, KT } from '../flight.js';
 import { startPreflight } from '../preflight.js';
 import { generatePlane, disturbVisit, visitHint, whereIs, scorePrediction, fieldById, dayLabel, fmtClock, fmtDuration } from '../tracker.js';
 import { openTracker } from '../trackerui.js';
 import * as Prep from '../prep.js';
-import { CLIENTS, pronouns, sighting } from '../jobs.js';
+import { CLIENTS, PLANE_TYPES, pronouns, sighting, forcePlaneType } from '../jobs.js';
 import { saveState } from '../state.js';
 import * as UI from '../ui.js';
 import * as Biz from '../company.js';
@@ -55,6 +55,8 @@ const TRUCK_SHUTTLE = 85;                      // a driver brings your truck to 
 const RAMP_FINE = 1500;
 const PROP_OVERHAUL = 3500;
 const LOW_FUEL_GAL = 0.8;                     // taxi + a direct hop to Westfield burns about 1.1 (fuelScale 6)
+// the same shortfall in any type: thirstier and slower planes are left a bit more
+const lowFuelFor = (spec) => LOW_FUEL_GAL * (spec.burnFull / SINGLE_PROP.burnFull) * (SINGLE_PROP.vApproach / spec.vApproach);
 const AVGAS = 6.3;                            // $/gal at the Cedar Valley self-serve pump
 const LAND_HDG = WESTFIELD.RWY_HDG;            // land toward -X on Westfield's runway 27
 const WEST_NUMBERS = { x: WESTFIELD.RWY.x + WESTFIELD.RWY.length / 2, z: WESTFIELD.RWY.z };
@@ -83,7 +85,8 @@ export const planerepo = {
       // Grant the pilot certificate (what the flight school's checkride does).
       pilot() { const s = G.state; s.licenses = { ...(s.licenses || {}), pilot: true, pilotDay: s.day, pilotNo: s.licenses?.pilotNo || 'PC-DEBUG' }; saveState(s); return s.licenses; },
       // Make the next incoming call a plane file and ring now (no case open).
-      planeCall() { G.forceCallKind = 'plane'; G.state.nextCallAt = absHours(); return 'ringing soon'; },
+      // Pass a type (trainer, taildragger, highWing, lowWing, bush, biplane) to choose the airplane.
+      planeCall(type) { if (type) forcePlaneType(type); G.forceCallKind = 'plane'; G.state.nextCallAt = absHours(); return 'ringing soon'; },
       // Plane case internals: the hidden routine (answer key), the held plane, the field checks.
       plane: { get held() { return held; }, track: () => track(G.state.job), routine: () => routineText(), isHome: () => isHome(G.state.job),
         here() { const j = G.state.job; if (j?.kind !== 'plane') return null; forceHome(j); return caseSpot(); } },
@@ -123,6 +126,7 @@ export const planerepo = {
       const p = held.plane, m = held.p3d;
       m.setControls?.({ aileron: p.input.roll, elevator: p.input.pitch, rudder: p.input.rudder, flaps: p.flapPos / 3 });
       m.spinProp?.(p.propSpin);
+      m.setGear?.(p.gearPos);
       m.update?.(t);
     }
     if (held.flight && flying(held.plane)) { applyFlightFog(t); updateHud(); }
@@ -723,14 +727,15 @@ function board() {
   const x = root.position.x, z = root.position.z, heading = root.rotation.y;
   const holder = new THREE.Group();
   holder.add(root);
-  const plane = new Plane({ mesh: holder, groundAt, runways: [cedarRw, westRw], x, z, heading, engine: false, fuelScale: 6 });
+  held.p3d.setSit?.(false);                  // from here flight.js pitches it, taildragger attitude included
+  const plane = new Plane({ spec: specFor(job.vehicle.model), mesh: holder, groundAt, runways: [cedarRw, westRw], x, z, heading, engine: false, fuelScale: 6 });
   root.position.set(0, -plane.spec.gearHeight, 0); root.rotation.set(0, 0, 0);
   plane.object.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   G.scene.add(plane.object);
   // What the case sheet says about it physically, whatever the checklist found.
   if (job.cond.planeFlat && !job.fixed.planeFlat) plane.holds.flatTire = 'left';
   held.lowFuel = !!job.cond.planeFuel && !job.fixed.planeFuel;
-  if (held.lowFuel) plane.fuel = LOW_FUEL_GAL;
+  if (held.lowFuel) plane.fuel = lowFuelFor(plane.spec);
   if (job.cond.planeBattery && !job.fixed.planeBattery) plane.holds.deadBattery = true;
   plane.applyPreflight(r.effects, r.detail);
   held.plane = plane; held.holder = holder; held.result = r;
@@ -772,13 +777,22 @@ const STEP_TEXT = {
   start: 'Engine won\'t start. Backspace to climb out.',
   taxi: 'Taxi south down the taxiway to the runway. Stop at the hold-short line.',
   lineup: 'Roll onto runway 9 and turn RIGHT (east). Line up on the centerline.',
-  takeoff: 'Full power (hold R). At 55 kt the ROTATE cue lights: ease back (S).',
+  takeoff: 'Full power (hold R). At {rotate} kt the ROTATE cue lights: ease back (S).',
   climb: 'Climb straight out to 500 ft.',
   turn: 'Turn around and fly WEST over town toward Westfield (GPS marker). Hold about 600 ft.',
-  final: 'Line up with Westfield runway 27 and come down the glide path: ~65 kt, flaps (X).',
+  final: 'Line up with Westfield runway 27 and come down the glide path: ~{approach} kt, flaps (X).',
   rollout: 'On the ground: brake (Space) and stop on the runway.',
   done: '',
 };
+// What the HUD says for this step in this airplane.
+function stepText(step, spec) {
+  let t = (STEP_TEXT[step] || '').replace('{rotate}', Math.round(spec.vRotate * KT)).replace('{approach}', Math.round(spec.vApproach * KT));
+  if (step === 'takeoff' && spec.tailwheel) t = `Full power (hold R) and keep it straight with A/D: the tail lifts on its own. At ${Math.round(spec.vRotate * KT)} kt ease back (S).`;
+  if (step === 'climb' && spec.retract) t += ' Gear up (G).';
+  if (step === 'final' && spec.retract) t = t.replace('flaps (X).', 'flaps (X), GEAR DOWN (G).');
+  if (step === 'final' && !spec.flapCl.some((c) => c > 0)) t = t.replace(', flaps (X).', '. No flaps: come in a touch high.');
+  return t;
+}
 
 function updateFlight(dt) {
   const fl = held.flight, plane = held.plane;
@@ -863,12 +877,14 @@ function onEvent(e, s) {
     }
     if (fl.step === 'takeoff' || fl.step === 'lineup' || fl.step === 'taxi') next('climb', 'Positive rate. You\'ve got it.');
   }
+  if (e.type === 'gear-up') UI.toast('The wheels are still up. It slides in on its belly.', 'bad');
   if (e.type === 'touchdown' && fl.airborne) {
     if (atWestfield(p.x, p.z)) next('rollout', `Down at Westfield. ${Math.round(e.vs * FT * 60)} fpm.`);
     else if (!atCedar(p.x, p.z)) UI.toast('Off-airport landing! Stop it straight.', 'bad');
   }
   if (e.type === 'stopped' && fl.airborne) {
     if (atWestfield(p.x, p.z)) return delivered();
+    if (held.plane.bellied) return propDamage('You landed it with the gear up.', 'Gear-up landing');
     if (!atCedar(p.x, p.z)) return offField();
     UI.toast('Back on the ground at Cedar Valley. Take off again when you\'re ready.');
     fl.step = 'lineup';
@@ -930,7 +946,7 @@ function updateHud() {
     extra = `<span style="color:#ff5a4a;font-weight:700">${job.debtor.first.toUpperCase()} DUE — ~${Math.max(0, Math.round((held.due - absHours()) * 60))} min</span> · ${extra}`;
   }
   if (job.plane.ownerEta && !fl.airborne) extra = `<span style="color:#ff5a4a;font-weight:700">OWNER ON THE WAY — ~${Math.max(0, Math.round((job.plane.ownerEta - absHours()) * 60))} min</span> · ${extra}`;
-  renderHud(plane, { title: `Repo flight · ${job.vehicle.tail}`, right: 'TO: WESTFIELD', text: STEP_TEXT[fl.step] || '', extra, fuel: true,
+  renderHud(plane, { title: `Repo flight · ${PLANE_TYPES[job.vehicle.model]?.name || ''} ${job.vehicle.tail}`, right: 'TO: WESTFIELD', text: stepText(fl.step, plane.spec), extra, fuel: true,
     footer: 'R/F throttle · W/S pitch · A/D roll / steer · Q/E rudder · X/Z flaps · Space brakes · C camera · Backspace shut down (on the ground)' });
 }
 
@@ -970,6 +986,12 @@ function delivered() {
     Biz.changeTrust(s, job.client, -1);
     lines.push(`An inspector who happened to be on the field asks for the airworthiness paperwork. ${money(RAMP_FINE)} fine, and ${c.name} is not amused.`);
   }
+  if (held.plane.bellied) {                   // made it to the lender's field, on its belly
+    s.money -= PROP_OVERHAUL;
+    Prep.addCost(job, 'Belly skin and prop overhaul', PROP_OVERHAUL);
+    Biz.changeTrust(s, job.client, -1);
+    lines.push(`"Where are the wheels?" Belly skin and a new prop come out of your end: ${money(PROP_OVERHAUL)}. ${c.name} is not amused.`);
+  }
   lines.push(`Your truck is waiting in the school lot: a driver brought it over (${money(TRUCK_SHUTTLE)}).`);
   saveState(s);
   UI.showCard({ title: `${job.vehicle.tail}: on the lender's ramp`, html: lines.map((l) => `<p>${l}</p>`).join(''),
@@ -1004,12 +1026,12 @@ function crashed(cause) {
 }
 
 // A bent prop on the ground: it isn't flying today. Truck it (a lot of money) or walk away.
-function propDamage(why) {
+function propDamage(why, title = 'Prop strike') {
   const job = G.state.job;
   held.flight.propBent = true;
   if (flying(held.plane)) { exitRide(); const p = held.plane.position; putOnFoot(p.x + 2.5, p.z, held.plane.heading); }
   const truck = (Prep.TRUCK_COST[job.vehicle.model] || 5000) + PROP_OVERHAUL;
-  UI.showCard({ title: 'Prop strike', html: `<p>${why} It isn't flying anywhere today. The lender still wants it: trucking plus a prop overhaul is about ${money(truck)}, on you.</p>`,
+  UI.showCard({ title, html: `<p>${why} It isn't flying anywhere today. The lender still wants it: trucking plus a prop overhaul is about ${money(truck)}, on you.</p>`,
     options: [{ label: `Truck it to the lender (${money(truck)})`, act: () => truckIt(PROP_OVERHAUL) }, { label: 'Walk away from the file', act: () => pullCase() }] });
 }
 

@@ -252,7 +252,9 @@ Planned as three waves so several agents can work at once, each on its own git b
 
 *Ladder and hunt pass* ✅ built 2026-12-23: planes are earned (the §7 gate), the plane has to be caught on a visit (§4), and wrong guesses cost money and time (charter prices, 4–5 day deadlines, a lender travel budget that covers about one trip, fewer lien cases, which have no timing puzzle). Next: play a career from the start and note where it drags or confuses; that decides between Phase D and Phase E.
 
-*Next:* mechanics and playability first, then visuals and gameplay polish. Noted for the polish pass: every plane type uses the high-wing model, and the on-foot camera can clip inside hangar walls.
+*More single-engine aircraft* ✅ built 2026-12-23: six types, each with its own model, paint scheme and handling (`jobs.js` `PLANE_TYPES`, `flight.js` `PLANE_SPECS`, `src/planebuild.js`): Halvard Pipit (trainer), Redfern Yearling (taildragger), Castell Sojourner (high-wing), Vantor Whimbrel (low-wing retractable, G for gear), Tarbox Muskeg (bush), Corvin Gadfly (biplane). They sit on the ramps at both fields and turn up by case tier. No twin: those are chapter 5 (Phase D).
+
+*Next:* mechanics and playability first, then visuals and gameplay polish. Noted for the polish pass: the on-foot camera can clip inside hangar walls.
 
 *Can run alongside Phase C:* Phase E business pieces (negotiation memory, rival firms, specialist crew) in `company.js`/`calls.js`, once the plane case data work is merged, and §9 presentation touches (title card, end card, talking-head captions).
 
