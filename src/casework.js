@@ -175,7 +175,7 @@ export function callSpecialist(k) {
 export function passTime(h) {
   const s = G.state;
   s.hours += h;
-  if (s.hours >= 24) { s.hours -= 24; s.day++; checkDeadline(); closeBooks(); }
+  while (s.hours >= 24) { s.hours -= 24; s.day++; checkDeadline(); closeBooks(); }   // a long wait can cross several days
 }
 
 // Delivered: work through the surprises one decision at a time, then settle.

@@ -43,8 +43,12 @@ export function makeClue(job, world, rng) {
   return options[0].c;
 }
 
-// Planes unlock with the pilot certificate (flight school, Wave 2). Nothing sets these yet.
+// Planes unlock with the pilot certificate (the flight school's checkride).
 export const canFlyPlanes = (state) => !!(state.licenses?.pilot || state.upgrades?.pilotCert);
+// The school only signs off working professionals: your own truck, and enough of a name that you've
+// been doing boats for a while (boat files start at 15 rep).
+export const PILOT_GATE = { rep: 25 };
+export const canTakeCheckride = (state) => !!state.upgrades?.ownTruck && state.rep >= PILOT_GATE.rep;
 
 // Plane fee terms (DESIGN §3): 4–10% by class, lower for jets. Premiums for rush, cross-border and a dangerous owner.
 export const PLANE_PREMIUM = { rush: 1.5, crossBorder: 1, dangerous: 1 };
@@ -178,12 +182,12 @@ export function negotiate(job, state, ask, rng) {
     const est = Math.max(300, Math.round(tripEstimate(job).total / 50) * 50);
     const you = `Keep the rate. But I want my travel covered, and ${money(est)} up front for the tickets.`;
     if (r < base + 0.15) {
-      job.expenses = { covered: true, cap: Math.round(est * 1.5 / 50) * 50, advance: est };
-      return { result: 'yes', you, them: `Fair enough. ${money(est)} goes out today. Keep your receipts, we cover up to ${money(job.expenses.cap)}.` };
+      job.expenses = { covered: true, cap: est, advance: est };
+      return { result: 'yes', you, them: `Fair enough. ${money(est)} goes out today. That's the travel budget: keep your receipts, and not a dollar over.` };
     }
     if (r < base + 0.45) {
-      job.expenses = { covered: true, cap: est, advance: 0 };
-      return { result: 'middle', you, them: `No advance. But send me receipts and we'll cover up to ${money(est)} when it's on our ramp.` };
+      job.expenses = { covered: true, cap: Math.round(est * 0.6 / 50) * 50, advance: 0 };
+      return { result: 'middle', you, them: `No advance. But send me receipts and we'll cover up to ${money(job.expenses.cap)} when it's on our ramp.` };
     }
     return { result: 'firm', you, them: `Expenses are the agent's problem. That's what the ${pctStr(job.pct)} is for.` };
   }

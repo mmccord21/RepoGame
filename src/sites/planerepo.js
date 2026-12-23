@@ -5,13 +5,19 @@
 // and the flight school field (src/sites/flightschool.js, the lender's delivery ramp), and plugs into
 // the shared systems through the site hooks (src/sites/index.js). Exposed as G.planeRepo.
 //
-//   Tracker   Every plane case gets a hidden routine (tracker.js generatePlane, seeded by the case)
-//             based at Cedar Valley (QCVA). The plane is on the field only while that routine says it's
-//             on the ground there: getaways, business hops and fuel stops take it away. The Case tab
-//             opens the SKYTRAIL terminal (trackerui.js); a committed prediction is a stakeout:
-//             at Cedar Valley it costs only the hours you sit there; anywhere else you fly commercial
-//             (airline ticket, rental car, hotel on the case P&L) and, if you called it right, the line
-//             guy tells you when it's due home. Abroad you have no authority (no trip).
+//   Tracker   Every plane case gets a hidden routine (tracker.js generatePlane, seeded by the case):
+//             the owner keeps the plane at another field and only brings it to Cedar Valley (QCVA) on
+//             two weekdays, for a few hours or overnight. It's on the field only then. The Case tab opens
+//             the SKYTRAIL terminal (trackerui.js); a committed prediction is a stakeout: at Cedar Valley
+//             it costs the hours you sit there (and sitting there for nothing gets noticed); anywhere
+//             else you charter out (charter, rental car, hotel on the case P&L) and, if you called it
+//             right, the line guy tells you when it's next due in. Abroad you have no authority (no trip).
+//   Heat      Spooked owners change plans (tracker.js disturbVisit): after knocks, blown pretexts, being
+//             spotted, loitering at the field or an empty stakeout, the next visit moves to the middle of
+//             the night, then gets cancelled. While you work on the plane, the owner is still due to
+//             collect it at the end of the visit.
+//   Which bay In a closed T-hangar you have to learn the bay: watch it taxi in, work the FBO desk, or
+//             pull the lease records (Case tab).
 //   Prep      On foot at the plane: look it over (the condition sheet), then deal with each problem
 //             with kit, talk, brute force (time + noise) or a specialist; the mechanic's lien and the
 //             paperwork are decisions (prep.js planeChoices). Noise and witnesses fill the shared meter;
@@ -25,10 +31,10 @@
 import * as THREE from 'three';
 import { Plane, makeRunway, approachInfo, FT } from '../flight.js';
 import { startPreflight } from '../preflight.js';
-import { generatePlane, whereIs, scorePrediction, fieldById, dayLabel, fmtClock, fmtDuration } from '../tracker.js';
+import { generatePlane, disturbVisit, visitHint, whereIs, scorePrediction, fieldById, dayLabel, fmtClock, fmtDuration } from '../tracker.js';
 import { openTracker } from '../trackerui.js';
 import * as Prep from '../prep.js';
-import { PLANE_TYPES, CLIENTS } from '../jobs.js';
+import { CLIENTS, pronouns, sighting } from '../jobs.js';
 import { saveState } from '../state.js';
 import * as UI from '../ui.js';
 import * as Biz from '../company.js';
@@ -40,6 +46,8 @@ import { WESTFIELD } from './flightschool.js';
 import { enterRide, exitRide, readInput, applyFlightFog, renderHud, kb, flying } from '../planeride.js';
 
 const LOCAL = 'QCVA';                         // Cedar Valley on the tracker map
+const LOITER_WARN = 2.5, LOITER_MAX = 4;      // game hours at the field with no plane and no committed window
+const RECORDS_FEE = 600, RECORDS_HOURS = 3;   // county hangar lease records
 const DEG = Math.PI / 180;
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const money = (n) => `$${Math.round(n).toLocaleString()}`;
@@ -61,8 +69,8 @@ const groundAt = (x, z) => ({ height: 0, surface: atCedar(x, z) || atWestfield(x
 
 // ---------------- Module state ----------------
 let trk = null, trkFor = null;                // the case plane's tracker data (hidden routine)
-let held = null;      // { jobId, p3d, where, plane?, holder?, pf?, pfCols?, flight? } once you start working on it
-let lastHome = null, homeCheckT = 0;
+let held = null;      // { jobId, p3d, where, due, plane?, holder?, pf?, pfCols?, flight? } once you start working on it
+let lastCheck = null;                         // absHours of the last look at the clock (presence, stakeout, loitering)
 
 export const planerepo = {
   id: 'planerepo',
@@ -85,16 +93,25 @@ export const planerepo = {
   populate() {
     // The plane in hand survives a re-roll (graphics change); a fresh case (or a reload) starts at the spot.
     if (held && held.jobId !== G.state?.job?.id) dropHeld();
-    lastHome = null;
+    lastCheck = null;
   },
 
-  onClock(dt) {
+  onClock() {
     const job = G.state.job;
     if (!isPlaneJob(job)) return;
     if (job.delivered && !held && !job.settling && !G.cardOpen) return startSettlement();   // reloaded between the handover and the settlement
-    homeCheckT -= dt;
-    if (homeCheckT <= 0) { homeCheckT = 2; checkPresence(job); checkStakeout(job); }
+    const now = absHours();
+    if (lastCheck === null || now < lastCheck || now - lastCheck >= 0.1) {
+      const since = lastCheck === null || now < lastCheck ? 0 : now - lastCheck;   // game hours gone by (waits jump)
+      lastCheck = now;
+      checkStakeout(job, since);
+      checkLoiter(job, since);
+      if (G.state.job !== job) return;
+      checkWarned(job);
+      checkPresence(job);
+    }
     checkOwner(job);
+    checkDue(job);
   },
 
   updateRide(dt) { if (held?.flight && flying(held.plane)) updateFlight(dt); },
@@ -120,7 +137,7 @@ export const planerepo = {
   waypoint,
   objective,
   caseHtml,
-  phoneAction(act) { if (act === 'planeTracker') openTrackerPanel(); },
+  phoneAction(act) { if (act === 'planeTracker') openTrackerPanel(); else if (act === 'planeRecords') pullRecords(); },
   onJobEnd() { dropHeld(); },
   dropCase() { dropHeld(); },
 };
@@ -132,28 +149,28 @@ function inFlight() { return !!held?.flight && !held.flight.over; }
 // ============================================================================================
 // Tracker: the hidden routine, presence at Cedar Valley, predictions
 // ============================================================================================
-// The tracker's hangar name follows where the airstrip actually put the plane (it may not have yet).
-function named(t) { const hs = homeSpot(); if (hs) t.hangar = hs.label; return t; }
-
 function track(job) {
   if (!isPlaneJob(job)) return null;
-  if (trk && trkFor === job.id) return named(trk);
+  if (trk && trkFor === job.id) return trk;
   const P = job.plane;
   if (P.day0 == null) { P.day0 = G.state.day; P.hour0 = G.state.hours; }
   const r = mulberry32((job.seed ^ 0x51c0ffee) >>> 0);
   const t = generatePlane(r, {
-    home: LOCAL, tail: job.vehicle.tail, nowHour: P.hour0, todayDate: new Date(2026, 11, 16 + P.day0),
-    tracking: (job.tier || 1) >= 2 ? 'partial' : undefined, abroad: !!job.crossBorder,
+    visit: LOCAL, alternate: (job.tier || 1) >= 2, tail: job.vehicle.tail, nowHour: P.hour0,
+    todayDate: new Date(2026, 11, 16 + P.day0), tracking: (job.tier || 1) >= 2 ? 'partial' : undefined, abroad: !!job.crossBorder,
   });
-  // A plane held in the shop on a lien hasn't flown in days: its routine stops at the last landing home.
+  // A plane held in the shop on a lien hasn't flown in days: its routine stops at its last landing here.
   if (P.parked === 'shop') {
     const back = t.legs.filter((l) => l.to === LOCAL && l.arr < P.hour0 - 40).pop();
     if (back) t.legs = t.legs.filter((l) => l.dep <= back.dep);
     t.legs.forEach((l, i) => { l.id = i; });
   }
+  (P.moves || []).forEach((at, i) => disturbVisit(t, LOCAL, at, moveRng(job, i)));   // replay the owner's changes of plan
+  P.hint = visitHint(t);                      // what a neighbor has noticed (jobs.js planeKnock)
   trk = t; trkFor = job.id;
-  return named(t);
+  return t;
 }
+const moveRng = (job, i) => mulberry32((job.seed ^ (0x9e3779b1 * (i + 1))) >>> 0);
 const caseHour = (job) => (G.state.day - job.plane.day0) * 24 + G.state.hours;   // tracker time now
 
 function isHome(job) {
@@ -174,18 +191,87 @@ function awayLine(job) {
 }
 
 // The plane comes and goes on its routine: re-park it when that changes (never while you have it).
+// If you're at the field to see it land, you know where it parked.
 function checkPresence(job) {
   if (holds(job)) return;
+  const spot = homeSpot();
+  if (!spot) return;
   const home = isHome(job);
-  if (lastHome === null) { lastHome = home; return; }
-  if (home === lastHome) return;
-  lastHome = home;
+  if (home === !spot.plane.away) return;
   airstrip.populate(job.seed);
   const F = G.focus;
   if (F && F.x > 280) {
-    UI.toast(home ? `A ${job.vehicle.colorName.toLowerCase()} plane lands, taxis in and shuts down over by the hangars.` : 'Somebody fires up a plane over by the hangars. It taxis out and takes off.');
+    const at = homeSpot();
+    if (home) {
+      job.plane.spotKnown = true;
+      if (at.bay) job.plane.hangar = at.bay;
+      job.notes.push(`Watched ${job.vehicle.tail} land and park at ${at.label} (${fmt()}).`);
+      sighting(job, G.state.day, G.state.hours, 'airstrip-fbo', `Landed, parked at ${at.label}`);
+      UI.toast(`A ${job.vehicle.colorName.toLowerCase()} plane lands, taxis to ${at.label} and shuts down.`, 'money');
+      saveState(G.state);
+    } else UI.toast('Somebody fires up a plane over by the hangars. It taxis out and takes off.');
   }
   if (!home && job.confirmed) job.notes.push(`${job.vehicle.tail} left Cedar Valley (${fmt()}).`);
+}
+
+// Every time the owner hears something (job.spooked goes up), they change plans.
+function checkWarned(job) {
+  const P = job.plane;
+  if ((job.spooked || 0) <= (P.heard || 0)) return;
+  P.heard = job.spooked;
+  if (holds(job) || P.parked === 'shop') return;
+  const t = track(job), at = caseHour(job), i = (P.moves ||= []).length;
+  const did = disturbVisit(t, LOCAL, at, moveRng(job, i));
+  if (!did) return;
+  P.moves.push(at);
+  const d = job.debtor, { he, He } = pronouns(d);
+  if (did !== 'leaving') { P.relocated = (P.relocated || 0) + 1; P.spotKnown = false; P.hangar = null; airstrip.populate(job.seed); }   // another spot, too
+  const text = {
+    leaving: `Somebody tipped ${d.first} off. ${He} is on the way out to fly it away: you have a few minutes, if that.`,
+    moved: `${d.first} has heard somebody is asking. Forget the usual hours: word is ${he} will only bring it in late at night now, and be gone before light. ${He} won't park it in the same spot either.`,
+    cancelled: `${d.first} has called the next visit off. You'll have to wait for the one after, if the file lasts that long.`,
+  }[did];
+  job.notes.push(`${text} (${fmt()})`);
+  UI.queueDialog('Word travels', text);
+  saveState(G.state);
+}
+
+// Hanging around the field with no plane to see and no window committed gets noticed.
+function checkLoiter(job, since) {
+  const P = job.plane, F = G.focus, so = P.stakeout;
+  if (!since || holds(job) || P.parked === 'shop' || !F || F.x <= 280 || isHome(job)) return;
+  if (so && !so.checked && absHours() >= so.start - 0.5 && absHours() - since <= so.end) return;   // you have a reason to be there
+  const before = P.loiter || 0;
+  P.loiter = before + Math.min(since, 24);
+  if (P.loiter >= LOITER_MAX) {
+    P.loiter = 0;
+    job.spooked = (job.spooked || 0) + 1;
+    job.notes.push(`Hung around Cedar Valley long enough to be noticed (${fmt()}).`);
+    UI.queueDialog('Line guy', '"You\'ve been parked out here half the day. Waiting on somebody?" That is going to get back to the owner.');
+  } else if (before < LOITER_WARN && P.loiter >= LOITER_WARN) {
+    UI.toast('The line guy keeps glancing at your truck. Commit a window on the tracker instead of camping here.', 'bad');
+  }
+}
+
+// The county's hangar lease records: slow and not cheap, but certain.
+function pullRecords() {
+  const job = G.state.job, s = G.state;
+  if (!isPlaneJob(job) || job.plane.spotKnown) return;
+  if (s.money < RECORDS_FEE) { UI.toast(`The records search is ${money(RECORDS_FEE)}.`, 'bad'); return; }
+  s.money -= RECORDS_FEE;
+  Prep.addCost(job, 'Hangar lease records', RECORDS_FEE);
+  passTime(RECORDS_HOURS);
+  if (s.job !== job) return;                   // the file ran out while you waited
+  const at = homeSpot();
+  if (!at) return;
+  job.plane.spotKnown = true;
+  if (at.bay) job.plane.hangar = at.bay;
+  const text = at.kind === 'bay' ? `Cedar Valley leases ${at.label} to a company that traces back to ${job.debtor.name}.`
+    : at.kind === 'tie' ? `No hangar lease in ${job.debtor.first}'s name, but there's a ramp agreement: ${at.label}.`
+      : `No hangar lease. There is an open work order at Cedar Valley Aero, Hangar 1.`;
+  job.notes.push(`Lease records: ${text} (${fmt()})`);
+  UI.queueDialog('County records', text);
+  saveState(s);
 }
 
 // For testing: make the routine put it on the field now (G.debug.plane.here()).
@@ -198,7 +284,7 @@ function forceHome(job) {
     t.legs.push({ id: t.legs.length, from: w.field || LOCAL, to: LOCAL, dep: at - 1, arr: at, pattern: 'oneoff', blocked: true });
     t.legs.sort((a, b) => a.dep - b.dep).forEach((l, i) => { l.id = i; });
   }
-  lastHome = null; airstrip.populate(job.seed);
+  airstrip.populate(job.seed);
 }
 
 function routineText() {
@@ -238,17 +324,24 @@ function commit(job, view, pred) {
     UI.queueDialog('Flight tracker', `${r.note} (Nothing committed.)`);
     return;
   }
+  const fare = (job.trip?.airfare || 0) + (job.trip?.rentalPerDay || 0) + (job.trip?.hotelPerNight || 0);
+  if (f.id !== LOCAL && s.money < fare) {
+    UI.queueDialog('Flight tracker', `Chartering out to ${f.name} runs about ${money(fare)}, and you don't have it. (Nothing committed.)`);
+    return;
+  }
+  const old = P.stakeout;
+  if (old && !old.checked && old.attended && absHours() > old.start) settleStakeout(job);   // no swapping windows to dodge an empty one
   const absStart = (s.day + pred.day - 1) * 24 + pred.from, absEnd = (s.day + pred.day - 1) * 24 + pred.to;
   P.prediction = { ...casePred, label: `${f.name}, ${when}`, local: f.id === LOCAL };
   job.notes.push(`Committed a prediction: ${f.id} ${f.name}, ${when} (${fmt()}).`);
   if (f.id === LOCAL) {
-    P.stakeout = { start: absStart, end: absEnd, checked: false };
+    P.stakeout = { start: absStart, end: absEnd, pred: casePred, label: P.prediction.label, checked: false, attended: false };
     G.waypointId = 'airstrip-fbo';
-    UI.queueDialog('Stakeout', `Cedar Valley Airfield, ${when}. That's local: drive out on 4th Ave (Airport Rd) and be there for the window. Hold T in the truck to wait.`);
+    UI.queueDialog('Stakeout', `Cedar Valley Airfield, ${when}. That's local: drive out on 4th Ave (Airport Rd) and be there for the window. Don't camp out there beforehand, and know that if you sit out the whole window for nothing, somebody will notice your truck. (Hold T to wait.)`);
     saveState(s);
     return;
   }
-  // Somewhere else: fly commercial, sit on the ramp for the window, fly home.
+  // Somewhere else: charter out, sit on the ramp for the window, fly home.
   const r = scorePrediction(track(job), casePred);
   let spent = 0;
   spent += Prep.chargeTravel(job, 'airfare');
@@ -257,15 +350,16 @@ function commit(job, view, pred) {
   s.money -= spent;
   const hours = Math.max(0, absEnd - absHours()) + 3;   // there, the window, the flight back
   passTime(hours);
+  lastCheck = null;                             // time away isn't time spent loitering
   if (G.state.job !== job) return;              // the file was pulled while you were away
-  let text = `You fly commercial to ${f.name} (${money(spent)} in tickets, a rental and a motel, on the case) and sit on the ramp ${when}. ${r.note}`;
+  let text = `You charter out to ${f.name} (${money(spent)} for the flight, a rental and a motel, on the case) and sit on the ramp ${when}. ${r.note}`;
   if (r.caught) {
     const next = track(job).legs.find((l) => l.to === LOCAL && l.dep >= casePred.day * 24 + casePred.to - 0.5);
     text += ` There it is: ${job.vehicle.tail}, with ${job.debtor.first} and friends in the pilot lounge. No way to take it from here quietly.`;
     if (next) {
       const d = Math.floor(next.arr / 24) + P.day0, h = next.arr - Math.floor(next.arr / 24) * 24;
-      text += ` But the line guy says it's filed home to Cedar Valley: wheels down about ${fmtHour(h)} on Day ${d}.`;
-      job.notes.push(`At ${f.name}: ${job.vehicle.tail} is filed home to Cedar Valley, landing about ${fmtHour(h)} Day ${d}.`);
+      text += ` But the line guy says it's filed to Cedar Valley next: wheels down about ${fmtHour(h)} on Day ${d}.`;
+      job.notes.push(`At ${f.name}: ${job.vehicle.tail} is filed to Cedar Valley, landing about ${fmtHour(h)} Day ${d}.`);
       G.waypointId = 'airstrip-fbo';
     }
   } else job.notes.push(`Stakeout at ${f.name} (${when}): ${r.note}`);
@@ -273,16 +367,25 @@ function commit(job, view, pred) {
   saveState(s);
 }
 
-function checkStakeout(job) {
+function checkStakeout(job, since = 0) {
   const so = job.plane.stakeout;
-  if (!so || so.checked || absHours() < so.end) return;
+  if (!so || so.checked) return;
+  const now = absHours();
+  if (G.focus && G.focus.x > 280 && now >= so.start && now - since <= so.end) so.attended = true;
+  if (now >= so.end) settleStakeout(job);
+}
+// The window is over (or you gave up on it). Sitting one out for nothing tips the owner off.
+function settleStakeout(job) {
+  const so = job.plane.stakeout;
   so.checked = true;
-  const r = scorePrediction(track(job), job.plane.prediction);
-  const there = G.focus && G.focus.x > 280;
+  const r = scorePrediction(track(job), so.pred || job.plane.prediction);
   if (r.caught) job.notes.push(`Stakeout at Cedar Valley paid off: ${r.note}`);
   else {
-    job.notes.push(`Stakeout at Cedar Valley, ${job.plane.prediction.label}: ${r.note}`);
-    if (there) UI.queueDialog('Stakeout', `Your window's up. ${r.note} That's the day gone.`);
+    job.notes.push(`Stakeout at Cedar Valley, ${so.label || job.plane.prediction.label}: ${r.note}`);
+    if (so.attended) {
+      job.spooked = (job.spooked || 0) + 1;
+      UI.queueDialog('Stakeout', `Your window's up. ${r.note} And somebody noticed your truck sitting there all that time.`);
+    }
   }
   saveState(G.state);
 }
@@ -305,7 +408,7 @@ function footPrompts() {
     return [{ d: d - 2, text: `[E] Work on ${job.vehicle.tail}`, action: openPrep }];
   }
   const s = caseSpot();
-  if (!s || !job.confirmed || !s.plane.mesh) return [];
+  if (!s || !job.confirmed || !s.plane.mesh || (s.kind === 'bay' && !job.plane.spotKnown)) return [];
   if (s.kind === 'tie') {
     const d = Math.hypot(W.x - s.x, W.z - s.z);
     return d < 5.5 ? [{ d: d - 1, text: `[E] Look over ${job.vehicle.tail}`, action: () => claim(s) }] : [];
@@ -325,13 +428,44 @@ function footPrompts() {
 function claim(s) {
   const job = G.state.job, p3d = s.plane.mesh;
   G.scene.add(p3d.root);              // the parked-planes group has no transform: local = world
-  held = { jobId: job.id, p3d, where: s.kind, spot: s };
+  held = { jobId: job.id, p3d, where: s.kind, spot: s, due: departureAt(job) };
   if (s.kind === 'bay' && job.fixed?.hangared) moveOut();
   if (s.kind === 'shop' && lienSettled(job)) moveOut();
   if (!job.inspected) inspect(); else openPrep();
 }
 
 function lienSettled(job) { return !job.twists?.lien || job.twistDone?.lien != null; }
+
+// When this visit ends (absHours), or null if it isn't going anywhere (a lien).
+function departureAt(job) {
+  const now = caseHour(job), out = track(job).legs.find((l) => l.from === LOCAL && l.dep > now);
+  return out ? absHours() + (out.dep - now) : null;
+}
+const dueText = () => {
+  const day = Math.floor(held.due / 24) + 1;
+  return `${fmtHour(held.due % 24)}${day === G.state.day ? '' : ` on Day ${day}`}`;
+};
+
+// The visit is over and it's still here: the owner comes and flies it away. The file stays open.
+function checkDue(job, away = false) {
+  if (!held || held.due == null || absHours() < held.due || held.flight?.airborne || held.flight?.over) return false;
+  const here = !away && G.focus && G.focus.x > 280, d = job.debtor, { He, him } = pronouns(d);
+  const riding = held.plane && flying(held.plane) ? held.plane.position.clone() : null;
+  dropHeld();
+  if (riding) putOnFoot(riding.x + 2.5, riding.z, 0);
+  job.plane.towed = false;
+  job.plane.ownerEta = null;
+  job.fixed.hangared = false;                  // back behind the doors next time
+  if (here) job.spooked = (job.spooked || 0) + 1;   // they saw you: next visit will be different
+  const text = here
+    ? `${d.first} walks up with a flight bag over one shoulder. You drift off toward the FBO like you were never there. ${He} does a quick walk-around, climbs in and takes off. You'll have to catch ${him} on another visit.`
+    : `While you were gone, ${d.first} came out and flew ${job.vehicle.tail} away. Catch ${him} on another visit.`;
+  job.notes.push(`${d.first} flew ${job.vehicle.tail} out before you could (${fmt()}).`);
+  airstrip.populate(job.seed);
+  UI.queueDialog('Too slow', text);
+  saveState(G.state);
+  return true;
+}
 
 // Out of the hangar onto the ramp, nose toward the apron.
 function moveOut() {
@@ -421,7 +555,8 @@ function openPrep() {
 function exposureLine() {
   const e = exposure();
   const w = e > 1.4 ? 'People are around: anything loud gets noticed.' : e > 0.7 ? 'A few people around the field.' : 'Quiet out here.';
-  return `<div class="meta">${w}${G.state.job.plane.ownerEta ? ' <span class="neg">Somebody called the owner.</span>' : ''}</div>`;
+  const due = held?.due != null ? ` ${G.state.job.debtor.first} collects it at about <b>${dueText()}</b>.` : '';
+  return `<div class="meta">${w}${due}${G.state.job.plane.ownerEta ? ' <span class="neg">Somebody called the owner.</span>' : ''}</div>`;
 }
 
 function fixWith(k, how, tool) {
@@ -429,27 +564,27 @@ function fixWith(k, how, tool) {
   if (how === 'pro') {
     if (s.money < p.pro.cost) { UI.toast(`You don't have ${money(p.pro.cost)} for the ${p.pro.who}.`, 'bad'); return; }
     callSpecialist(k);
-    if (!holds(job)) return;                  // anything that passes time can run the deadline out
+    if (!holds(job) || checkDue(job)) return;   // anything that passes time can run out the deadline or the visit
     if (p.pro.exposes) noise(25, `${p.pro.who}: now the FBO has seen you at the plane.`);
   } else if (how === 'kit') {
     job.fixed[k] = true;
     if (tool === 'towBar') job.plane.towed = true;
     passTime(p.kitTime * 8 / 60);
-    if (!holds(job)) return;
+    if (!holds(job) || checkDue(job)) return;
     job.notes.push(`${p.label}: ${p.kitVerb} with the ${Prep.kitInfo(tool).name.toLowerCase()} (${fmt()}).`);
     UI.toast(`${p.label}: done.`, 'money');
     noise(10 * p.kitNoise);
   } else if (how === 'brute') {
     job.fixed[k] = true;
     passTime(p.bruteTime * 10 / 60);
-    if (!holds(job)) return;
+    if (!holds(job) || checkDue(job)) return;
     job.notes.push(`${p.label}: had to ${p.bruteVerb} (${fmt()}).`);
     UI.toast(`${p.label}: done, the hard way.`);
     noise(30 * p.bruteNoise, 'That was loud.');
   } else if (how === 'talk') {
     if (s.hours < 7 || s.hours >= 19) { UI.showDialog('FBO door', 'Locked until 7 AM. Nobody to talk to.'); return; }
     passTime(0.25);
-    if (!holds(job)) return;
+    if (!holds(job) || checkDue(job)) return;
     if (rng() < p.talk.chance) {
       job.fixed[k] = true;
       job.notes.push(`Talked the FBO desk out of the keys as the owner's mechanic (${fmt()}).`);
@@ -482,7 +617,14 @@ function paperworkCard() {
   const job = G.state.job;
   const tw = Prep.twistChoices(job).find((t) => t.id === 'paperwork');
   if (!tw) return;
-  UI.showCard({ title: tw.title, html: `<div>${tw.text}</div>`, options: [...tw.options.map((o, i) => ({ label: o.label, act: () => { applyOption(job, tw, o, i); openPrep(); } })), { label: 'Not yet' }] });
+  const warn = held?.due != null ? `<div class="meta">${job.debtor.first} collects the plane at about ${dueText()}. A ferry permit takes a day, so it would be the next visit.</div>` : '';
+  UI.showCard({ title: tw.title, html: `<div>${tw.text}</div>${warn}`, options: [...tw.options.map((o, i) => ({ label: o.label, act: () => {
+    if (o.extract !== 'truck') { applyOption(job, tw, o, i); openPrep(); return; }
+    job.delivered = true;                     // the crew takes it now: neither the deadline nor the owner can
+    held.due = null;
+    applyOption(job, tw, o, i);
+    truckIt();
+  } })), { label: 'Not yet' }] });
 }
 
 // Apply a plane decision (prep.js resolveOption) to the career: money, time, trust, notes.
@@ -494,11 +636,11 @@ function applyOption(job, tw, o, i) {
   s.money += r.money;
   if (r.trust) Biz.changeTrust(s, job.client, r.trust);
   if (r.rep) s.rep += r.rep;
-  const hours = r.hours + r.days * 24;
-  if (hours) passTime(hours);
   if (r.risk) job.plane.risk = r.risk;
   job.notes.push(r.note);
   UI.toast(r.note, r.money < 0 ? 'money' : '');
+  const hours = r.hours + r.days * 24;
+  if (hours) { passTime(hours); if (holds(job)) checkDue(job, hours >= 12); }   // a day's wait isn't spent on the field
   saveState(s);
 }
 
@@ -784,6 +926,9 @@ function updateHud() {
   if (s.onGround && Math.hypot(plane.position.x - CEDAR.FUEL_AT.x, plane.position.z - CEDAR.FUEL_AT.z) < 10 && plane.fuel < plane.spec.fuelMax - 1) {
     extra = s.groundSpeed < 0.5 ? '<b>G</b>: fill up at the self-serve pump' : 'Self-serve fuel pump: stop here and press G';
   }
+  if (held.due != null && !fl.airborne && held.due - absHours() < 1) {
+    extra = `<span style="color:#ff5a4a;font-weight:700">${job.debtor.first.toUpperCase()} DUE — ~${Math.max(0, Math.round((held.due - absHours()) * 60))} min</span> · ${extra}`;
+  }
   if (job.plane.ownerEta && !fl.airborne) extra = `<span style="color:#ff5a4a;font-weight:700">OWNER ON THE WAY — ~${Math.max(0, Math.round((job.plane.ownerEta - absHours()) * 60))} min</span> · ${extra}`;
   renderHud(plane, { title: `Repo flight · ${job.vehicle.tail}`, right: 'TO: WESTFIELD', text: STEP_TEXT[fl.step] || '', extra, fuel: true,
     footer: 'R/F throttle · W/S pitch · A/D roll / steer · Q/E rudder · X/Z flaps · Space brakes · C camera · Backspace shut down (on the ground)' });
@@ -907,9 +1052,11 @@ function objective(job) {
   if (held?.flight && flying(held.plane)) o = `<b>Fly ${t} to Westfield</b> (west of town). Land on runway 27 and stop.`;
   else if (held?.pf) o = `<b>Pre-flight ${t}.</b> Hold E at each marker. Enter to climb in.`;
   else if (held) o = `<b>Working on ${t}</b> at Cedar Valley. E at the plane for the prep list.`;
+  else if (job.confirmed && caseSpot()?.kind === 'bay' && !job.plane.spotKnown) o = `<b>${t} is in,</b> behind one of the hangar doors. Find out which bay (FBO desk or lease records).`;
   else if (job.confirmed && caseSpot()) o = `<b>Found:</b> ${t} at Cedar Valley, ${caseSpot().label}. Walk up to it on foot.`;
   else if (job.confirmed) o = `<b>${t} is out flying.</b> Its spot at Cedar Valley is empty. Flight tracker: Tab → Case.`;
-  else o = `<b>Find:</b> ${job.vehicle.desc}<br><span class="plate">${t}</span><br><span class="dim">Where is it based? When is it home? Flight tracker: Tab → Case.</span>`;
+  else o = `<b>Find:</b> ${job.vehicle.desc}<br><span class="plate">${t}</span><br><span class="dim">It isn't kept here anymore. When does it come through Cedar Valley? Flight tracker: Tab → Case.</span>`;
+  if (held && held.due != null && !held.flight?.airborne) o += `<br><span class="${held.due - absHours() < 1.5 ? 'warn' : 'dim'}">${job.debtor.first} collects it ~${dueText()}</span>`;
   o += `<br><span class="dim">Owner: ${job.debtor.name}</span>`;
   if (job.plane.prediction && !job.plane.stakeout?.checked && job.plane.prediction.local) o += `<br><span class="dim">Stakeout: ${job.plane.prediction.label}</span>`;
   if (job.plane.ownerEta && !held?.flight?.airborne) o += `<br><span class="warn">OWNER ON THE WAY (~${Math.max(0, Math.round((job.plane.ownerEta - absHours()) * 60))} min)</span>`;
@@ -927,8 +1074,12 @@ function caseHtml(job) {
     <button data-act="planeTracker">Open the flight tracker</button>`;
   if (P.prediction) h += `<div class="meta" style="margin-top:6px">Committed: ${P.prediction.label}${P.stakeout?.checked ? ' (window over)' : ''}</div>`;
   h += '</div>';
+  if (!P.spotKnown) {
+    h += `<div class="card"><h3>Which hangar?</h3><div class="meta">If it's behind closed doors you need the bay. Watch it taxi in, work the FBO desk, or pull the county's lease records (${RECORDS_HOURS} hours).</div>
+      <button data-act="planeRecords">Pull lease records (${money(RECORDS_FEE)})</button></div>`;
+  }
   h += `<div class="card"><h3>Getting it out</h3><div class="meta">Deliver to <b>Westfield</b> (west end of 4th Ave): ${CLIENTS[job.client].name}'s broker meets you on the ramp. Fly it in and stop on runway 27. Your truck stays at the airfield; a driver brings it over (${money(TRUCK_SHUTTLE)}).</div>`;
-  if (est.total) h += `<div class="meta">Flying commercial to watch another field: ${est.lines[0].label.toLowerCase()} about ${money(est.lines[0].amt)}, plus a rental and a motel. ${ex?.covered ? `The lender covers travel up to ${money(ex.cap)}${ex.advance ? ` (advanced ${money(ex.advance)})` : ''}.` : 'Travel is on you.'}</div>`;
+  if (est.total) h += `<div class="meta">Chartering out to watch another field: ${est.lines[0].label.toLowerCase()} about ${money(est.lines[0].amt)}, plus a rental and a motel. ${ex?.covered ? `The lender covers travel up to ${money(ex.cap)}${ex.advance ? ` (advanced ${money(ex.advance)})` : ''}.` : 'Travel is on you.'}</div>`;
   return h + '</div>';
 }
 
