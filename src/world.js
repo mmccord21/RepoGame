@@ -1,4 +1,6 @@
-// Procedural low-poly grid town: roads, houses, businesses, the impound lot, lighting.
+// Procedural low-poly grid town: roads, lots, businesses, the impound lot, lighting. This is the
+// layout (colliders, parking, places); the buildings themselves are drawn by sites/scenery.js from
+// the houseLots, shops and yard records returned here.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -37,8 +39,7 @@ const KIND_INFO = {
 // Which blocks (i = x index, j = z index) hold businesses (2 per block). Block (0,0) is the impound.
 const COMMERCIAL = [[2, 0], [4, 1], [1, 2], [3, 2], [5, 3], [2, 4], [4, 5]];
 
-const HOUSE_COLORS = [0xe8dcc0, 0xb7c9d6, 0xd6b7a0, 0xc2d1a8, 0xf0e6d2, 0xa8b5c2, 0xd9c27a, 0xc79a8a, 0x9bb0a0];
-const ROOF_COLORS = [0x5a3d32, 0x3e4249, 0x6a3434, 0x55524a, 0x344050, 0x6b6660];
+const SETBACK = 9;   // m from the property line to the front wall of a house
 
 export function buildWorld(scene, rng) {
   const roadC = [];
@@ -71,17 +72,8 @@ export function buildWorld(scene, rng) {
     m.userData.worldUV = tile;
     return m;
   };
-  // Same textures with a fixed repeat, for meshes that keep their own UVs (instanced houses/roofs).
-  const pbrRepeat = (name, rx, ry, opts = {}) => {
-    const src = texSet(name), rep = {};
-    for (const [k, t] of Object.entries(src)) { const c = t.clone(); c.repeat.set(rx, ry); rep[k] = c; }
-    if (opts.noColorMap) { delete rep.map; delete opts.noColorMap; }
-    return new THREE.MeshStandardMaterial({ ...rep, roughness: 1, metalness: 0, ...opts });
-  };
   const walkMat = pbr('concrete_pavement', 3, { color: 0xd8d8d2 });
   const driveMat = pbr('concrete_pavement', 3, { color: 0xbdbdb6 });
-  const woodMat = pbr('weathered_plank_siding', 2.5, { color: 0xb08860 });
-  const brickMat = pbr('red_brick', 3);
   const box = new THREE.BoxGeometry(1, 1, 1);
   const addBox = (w, h, d, x, y, z, mat, opts = {}) => {
     const m = new THREE.Mesh(box, mat);
@@ -135,20 +127,9 @@ export function buildWorld(scene, rng) {
     addBox(2, 0.08, BLOCK - 4, x0 + BLOCK - 1, 0.04, cz, walkMat, { cast: false });
   }
 
-  // ---------- Instanced helpers for houses / trees ----------
-  const houseBodies = [], roofs = [], windows = [], trees = [];
-  const wallLamps = [];   // porch/facade lantern mounts: {x, y, z, rot} (lantern faces +Z at rot 0)
-
-  // Unit gable-roof prism: ridge along x, base at y=0, apex y=1, z in [-0.5,0.5]
-  const prism = new THREE.BufferGeometry();
-  const A = [-.5, 0, -.5], B = [-.5, 0, .5], C = [-.5, 1, 0], D = [.5, 0, -.5], E = [.5, 0, .5], F = [.5, 1, 0];
-  prism.setAttribute('position', new THREE.Float32BufferAttribute([
-    ...A, ...B, ...C, ...D, ...F, ...E, ...B, ...E, ...F, ...B, ...F, ...C, ...A, ...C, ...F, ...A, ...F, ...D,
-  ], 3));
-  prism.setAttribute('uv', new THREE.Float32BufferAttribute([
-    0, 0, 1, 0, 0.5, 1, 0, 0, 0.5, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0,
-  ], 2));
-  prism.computeVertexNormals();
+  // ---------- What the scenery modules draw, and the trees ----------
+  const trees = [], houseLots = [], shops = [];
+  const wallLamps = [];   // facade lantern mounts: {x, y, z, rot} (lantern faces +Z at rot 0)
 
   // ---------- Residential blocks ----------
   const comSet = new Set(COMMERCIAL.map(([i, j]) => `${i},${j}`));
@@ -162,16 +143,10 @@ export function buildWorld(scene, rng) {
       for (let k = 0; k < 4; k++) {
         const lx0 = bx0 + k * 17.5;
         const lot = { minX: lx0, maxX: lx0 + 17.5, minZ: Math.min(zmid, frontZ), maxZ: Math.max(zmid, frontZ) };
-        const hw = R(9, 11), hd = R(9, 10.5), hh = R(3.6, 5.2);
-        const hx = lx0 + 1.5 + hw / 2, hz = frontZ - s * (16 + hd / 2);
-        houseBodies.push({ x: hx, z: hz, w: hw, d: hd, h: hh, color: pick(HOUSE_COLORS) });
-        roofs.push({ x: hx, z: hz, y: hh, w: hw + 0.6, d: hd + 0.8, h: R(2, 3), color: pick(ROOF_COLORS) });
-        // front windows (two) + door
-        const fz = hz + s * (hd / 2 + 0.03);
-        windows.push({ x: hx - hw * 0.28, z: fz, y: hh * 0.55, w: 1.6, h: 1.1, s });
-        windows.push({ x: hx + hw * 0.28, z: fz, y: hh * 0.55, w: 1.6, h: 1.1, s });
+        const hw = R(9, 11), hd = R(9, 10.5);
+        rng(); rng(); rng(); rng();   // draws the old box houses used; kept so the town's layout doesn't move
+        const hx = lx0 + 1.5 + hw / 2, hz = frontZ - s * (SETBACK + hd / 2);
         collide(hx - hw / 2, hx + hw / 2, hz - hd / 2, hz + hd / 2);
-        wallLamps.push({ x: hx + 1.1, y: 1.9, z: hz + s * (hd / 2), rot: s > 0 ? 0 : Math.PI });
         // driveway
         const dw = new THREE.Mesh(new THREE.PlaneGeometry(4, 15), driveMat);
         dw.rotation.x = -Math.PI / 2; dw.position.set(lx0 + 14.5, 0.05, frontZ - s * 8); dw.receiveShadow = true;
@@ -179,10 +154,11 @@ export function buildWorld(scene, rng) {
         // front walk
         addBox(1.4, 0.06, 15, hx, 0.05, frontZ - s * 8, walkMat, { cast: false });
         // trees
-        if (rng() < 0.55) { const tx = lx0 + 2.5, tz = frontZ - s * R(6, 9); trees.push({ x: tx, z: tz, s: R(0.8, 1.3) }); collide(tx - 0.5, tx + 0.5, tz - 0.5, tz + 0.5); }
+        if (rng() < 0.55) { const back = R(6, 9), tx = lx0 + 2.5, tz = frontZ - s * back / 2; trees.push({ x: tx, z: tz, s: R(0.8, 1.3), small: true }); collide(tx - 0.5, tx + 0.5, tz - 0.5, tz + 0.5); }
         if (rng() < 0.6) { const tx = lx0 + R(3, 14), tz = zmid + s * R(2, 6), ts = R(0.9, 1.5); if (k % 2 === 0) trees.push({ x: tx, z: tz, s: ts }); } // same RNG use as before → same town layout
         const num = (i + 1) * 100 + k * 2 + (s > 0 ? 0 : 1);
         const street = EW_NAMES[roadIdx];
+        houseLots.push({ placeId: `p${pid}`, block: `${i},${j}`, k, s, lx0, frontZ, hx, hz, w: hw, d: hd, number: String(num) });
         places.push({
           id: `p${pid++}`, name: `${num} ${street}`, kind: 'home', address: `${num} ${street}`, lot,
           door: { x: hx, z: frontZ - s * 1 },
@@ -192,7 +168,6 @@ export function buildWorld(scene, rng) {
       }
     }
     // back fence down the middle of the block
-    addBox(BLOCK - 4, 1.4, 0.15, bx0 + BLOCK / 2, 0.7, zmid, woodMat);
     collide(bx0 + 2, bx0 + BLOCK - 2, zmid - 0.1, zmid + 0.1);
   }
 
@@ -201,7 +176,6 @@ export function buildWorld(scene, rng) {
   for (let k = order.length - 1; k > 0; k--) { const m = Math.floor(rng() * (k + 1)); [order[k], order[m]] = [order[m], order[k]]; }
   const lotMat = pbr('asphalt_02', 8, { color: 0x777777 });
   const stallMat = new THREE.MeshLambertMaterial({ color: 0xd0d0d0 });
-  const signs = [];
   let bi = 0;
   for (const [i, j] of COMMERCIAL) {
     const bx0 = roadC[i] + RW / 2, bz0 = roadC[j] + RW / 2;
@@ -219,30 +193,10 @@ export function buildWorld(scene, rng) {
       const bw = 15, bd = BLOCK - 14 - (biz.kind === 'bar' || biz.kind === 'diner' ? 18 : 0);
       const bh = info.height * R(0.85, 1.2);
       const bx = frontX + inward * (18.5 + bw / 2);
-      const brick = ['bar', 'diner', 'store'].includes(biz.kind);
-      const body = addBox(bw, bh, bd, bx, bh / 2, cz, brick ? brickMat : new THREE.MeshStandardMaterial({ color: biz.color, roughness: 0.85 }));
       collide(bx - bw / 2, bx + bw / 2, cz - bd / 2, cz + bd / 2);
       for (const dz of [-2.4, 2.4]) wallLamps.push({ x: bx - inward * (bw / 2), y: 2.4, z: cz + dz, rot: -inward * Math.PI / 2 });
-      addBox(bw + 0.6, 0.6, bd + 0.6, bx, bh + 0.3, cz, lam(0x2b2b2b));
-      // window strips per floor on the front face
-      const floors = Math.max(1, Math.floor(bh / 3.4));
-      for (let f = 0; f < floors; f++) {
-        windows.push({ x: bx - inward * (bw / 2 + 0.03), z: cz, y: 1.8 + f * 3.4, w: bd * 0.8, h: 1.2, sx: -inward });
-      }
-      // sign
-      const sign = makeSign(biz.name, biz.color);
-      sign.position.set(bx - inward * (bw / 2 + 0.06), Math.min(bh - 1.2, 6), cz);
-      sign.rotation.y = inward > 0 ? -Math.PI / 2 : Math.PI / 2;
-      scene.add(sign);
-      // roadside pole sign
-      const pole = makeSign(biz.name, biz.color, 0.6);
-      pole.position.set(frontX + inward * 2.5, 5, cz - 26);
-      pole.rotation.y = inward > 0 ? -Math.PI / 2 : Math.PI / 2;
-      scene.add(pole);
-      const back = makeSign(biz.name, biz.color, 0.6);
-      back.position.copy(pole.position); back.rotation.y = pole.rotation.y + Math.PI; scene.add(back);
-      addBox(0.3, 4, 0.3, frontX + inward * 2.5, 2, cz - 26, lam(0x555555));
-      collide(frontX + inward * 2.5 - 0.3, frontX + inward * 2.5 + 0.3, cz - 26.3, cz - 25.7);
+      collide(frontX + inward * 2.5 - 0.3, frontX + inward * 2.5 + 0.3, cz - 26.3, cz - 25.7);   // roadside sign post
+      shops.push({ placeId: `p${pid}`, name: biz.name, kind: biz.kind, color: biz.color, block: `${i},${j}`, inward, frontX, cz, bx, bw, bd, bh });
       // parking stalls along the lot, nose toward building
       const parking = [];
       const sx = frontX + inward * 12;
@@ -260,7 +214,6 @@ export function buildWorld(scene, rng) {
         door: { x: frontX + inward * 1, z: cz },
         parking, open: info.open, witnesses: info.witnesses,
       });
-      signs.push(sign);
     }
   }
 
@@ -290,11 +243,7 @@ export function buildWorld(scene, rng) {
     addBox(14, 4.5, 10, ox, 2.25, oz, lam(0xd9c79a));
     addBox(14.6, 0.5, 10.6, ox, 4.7, oz, lam(0x3a3a3a));
     collide(ox - 7, ox + 7, oz - 5, oz + 5);
-    windows.push({ x: ox + 7.03, z: oz, y: 2, w: 6, h: 1.2, sx: 1 });
-    const sign = makeSign("Big Rick's Towing & Impound", 0xf2b134, 1, '#1a1408');
-    sign.position.set(bx1 + 0.3, 4.2, cz - gate / 2 - 6); sign.rotation.y = Math.PI / 2; scene.add(sign);
-    const sign2 = makeSign("Big Rick's Towing & Impound", 0xf2b134, 1, '#1a1408');
-    sign2.position.set(bx1 - 0.1, 4.2, cz - gate / 2 - 6); sign2.rotation.y = -Math.PI / 2; scene.add(sign2);
+    var yard = { x0: bx0, x1: bx1, z0: bz0, z1: bz1, gate, office: { x: ox, z: oz, w: 14, h: 4.5, d: 10 } };
     addBox(0.3, 3.6, 0.3, bx1 - 0.2, 1.8, cz - gate / 2 - 9, postMat);
     addBox(0.3, 3.6, 0.3, bx1 - 0.2, 1.8, cz - gate / 2 - 3, postMat);
     const parking = [];
@@ -344,33 +293,6 @@ export function buildWorld(scene, rng) {
 
   // ---------- Build instanced meshes ----------
   const col = new THREE.Color();
-  const bodyMesh = new THREE.InstancedMesh(box, pbrRepeat('weathered_plank_siding', 3, 1.5, { noColorMap: true, normalScale: new THREE.Vector2(1.5, 1.5) }), houseBodies.length);
-  houseBodies.forEach((h, k) => {
-    mtx.compose(pos.set(h.x, h.h / 2, h.z), q.identity(), sc.set(h.w, h.h, h.d));
-    bodyMesh.setMatrixAt(k, mtx); bodyMesh.setColorAt(k, col.setHex(h.color));
-  });
-  bodyMesh.castShadow = true; bodyMesh.receiveShadow = true; scene.add(bodyMesh);
-  const roofMat = pbrRepeat('roof', 4, 3, { side: THREE.DoubleSide, noColorMap: true, normalScale: new THREE.Vector2(1.2, 1.2) });
-  const roofMesh = new THREE.InstancedMesh(prism, roofMat, roofs.length);
-  roofs.forEach((r, k) => {
-    mtx.compose(pos.set(r.x, r.y, r.z), q.identity(), sc.set(r.w, r.h, r.d));
-    roofMesh.setMatrixAt(k, mtx); roofMesh.setColorAt(k, col.setHex(r.color));
-  });
-  roofMesh.castShadow = true; scene.add(roofMesh);
-
-  const windowMat = new THREE.MeshLambertMaterial({ color: 0x2a3a4a, emissive: 0xffd27a, emissiveIntensity: 0 });
-  const winMesh = new THREE.InstancedMesh(box, windowMat, windows.length);
-  windows.forEach((w, k) => {
-    if (w.sx !== undefined) {
-      // faces along x: width runs along z
-      mtx.compose(pos.set(w.x, w.y, w.z), q.identity(), sc.set(0.08, w.h, w.w));
-    } else {
-      mtx.compose(pos.set(w.x, w.y, w.z), q.identity(), sc.set(w.w, w.h, 0.08));
-    }
-    winMesh.setMatrixAt(k, mtx);
-  });
-  scene.add(winMesh);
-
   const trunkMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.35, 1, 6), lam(0x5a4030), trees.length);
   const leafMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), trees.length);
   const leafCols = [0x3f6b2a, 0x4d7f33, 0x355e25, 0x5a8a3a];
@@ -477,7 +399,6 @@ export function buildWorld(scene, rng) {
     const elev = Math.max(0.25, Math.sin(Math.max(0.05, Math.min(Math.PI - 0.05, ang))));
     sun.position.set(follow.x + Math.cos(ang) * 120, elev * 160, follow.z + 60);
     sun.target.position.set(follow.x, 0, follow.z);
-    windowMat.emissiveIntensity = night * 0.55;
     headMat.emissiveIntensity = night * 2;
     glowMat.opacity = night * 0.35;
     scene.fog.near = 140 - night * 40; scene.fog.far = 520 - night * 180;
@@ -504,31 +425,12 @@ export function buildWorld(scene, rng) {
   }
 
   return {
-    half, places, roads, colliders, spawn, edge, B2, roadC,
+    half, places, roads, colliders, spawn, edge, B2, roadC, houseLots, shops, yard,
+    ewNames: EW_NAMES, nsNames: NS_NAMES,
     get night() { return nightAmt; },
     wallLamps, sun,
     treeSpots: trees, treeMeshes: [trunkMesh, leafMesh],
     streetNameAt, placeAt, setTimeOfDay,
     follow(x, z) { follow = { x, z }; },
   };
-}
-
-function makeSign(text, color, scale = 1, textColor = '#ffffff') {
-  const c = document.createElement('canvas');
-  c.width = 512; c.height = 128;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#' + new THREE.Color(color).multiplyScalar(0.7).getHexString();
-  ctx.fillRect(0, 0, 512, 128);
-  ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 6; ctx.strokeRect(6, 6, 500, 116);
-  ctx.fillStyle = textColor;
-  let size = 64;
-  ctx.font = `bold ${size}px Segoe UI, sans-serif`;
-  while (ctx.measureText(text).width > 470 && size > 20) { size -= 2; ctx.font = `bold ${size}px Segoe UI, sans-serif`; }
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(text, 256, 66);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.MeshBasicMaterial({ map: tex });
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(10 * scale, 2.5 * scale), mat);
-  return m;
 }
