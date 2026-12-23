@@ -20,8 +20,7 @@ import { loadPlane } from '../planemodel.js';
 import { PLANE_COLORS, PLANE_TYPES, makeTailNumber, sighting, learn } from '../jobs.js';
 import { saveState } from '../state.js';
 import * as UI from '../ui.js';
-import * as Prep from '../prep.js';
-import { G, mulberry32, fmt, absHours, piloting, rng } from '../game.js';
+import { G, mulberry32, fmt, absHours, piloting } from '../game.js';
 
 const ID = 'airstrip';
 const NAME = 'Cedar Valley Airfield';
@@ -53,7 +52,6 @@ export const CEDAR = {
 };
 
 const SHOP_HOURS = [7, 17], FBO_HOURS = [7, 19];
-const PRETEXT_CHANCE = 0.55, TIP = 200, TIP_CHANCE = 0.75;   // getting a hangar number out of the FBO desk
 const inHours = (h, [a, b]) => h >= a && h < b;
 
 let field = null;          // static props and runtime handles, built in build()
@@ -99,11 +97,16 @@ export const airstrip = {
     if (planes) planes.visible = G.focus.x > 120;
   },
 
-  // Neighbors say the owner is "always out at the airport": point the GPS at the field.
+  // The FBO desk won't give out a hangar number just for the asking (casework.js offers the ways round).
+  guards(job, place) {
+    return isOurPlaneJob(job) && place.id === field.places.fbo.id && !job.plane.spotKnown && homeSpot()?.kind === 'bay';
+  },
+
+  // Somebody at home says the owner is "always out at the airport": point the GPS at the field.
   // Asking at the FBO or the hangars gets an airport answer instead of a town one.
   beforeKnock(job) {
     const ourPlane = isOurPlaneJob(job);
-    return () => {
+    return (told) => {
       if (!ourPlane) return;
       const fbo = field.places.fbo;
       if (!job.leads.includes(fbo.id) && job.notes.some((n) => n.includes('out at the airport'))) {
@@ -113,7 +116,7 @@ export const airstrip = {
         UI.toast(`New lead: ${NAME}. GPS set: east on 4th Ave (Airport Rd).`);
       }
       const at = G.world.placeAt(G.focus.x, G.focus.z) || nearestPlace();
-      if (at && Object.values(field.places).includes(at)) airportTalk(job, at);
+      if (at && Object.values(field.places).includes(at)) airportTalk(job, at, told);
     };
   },
 
@@ -460,14 +463,14 @@ function nearestPlace() {
   for (const p of Object.values(field.places)) { const d = Math.hypot(p.door.x - F.x, p.door.z - F.z); if (d < bd) { bd = d; best = p; } }
   return best;
 }
-function airportTalk(job, place) {
+function airportTalk(job, place, told) {
   const h = G.state.hours, v = job.vehicle, s = spots.find((x) => x.plane?.isTarget);
   const what = `${v.colorName.toLowerCase()} ${PLANE_TYPES[v.model]?.label || 'plane'}`;
   if (place === field.places.fbo) {
     if (!inHours(h, FBO_HOURS)) { UI.showDialog('FBO door', 'Locked. A sign in the window: "Back at 7 AM. Self-serve fuel 24 hrs. After-hours: key the mic 7 times on CTAF 122.8 for lights."'); return; }
     if (!s) { UI.showDialog('FBO attendant', `"${v.tail}? Not one of ours. Haven't seen it on the ramp all month."`); return; }
     const away = s.plane.away && G.planeRepo?.awayLine(job);
-    if (s.kind === 'bay' && !job.plane.spotKnown) return askForBay(job, s, away);
+    if (s.kind === 'bay' && !job.plane.spotKnown) { if (told) tellBay(job, s, away, told); return; }
     if (away) {
       const spot = s.kind === 'tie' ? 'out on the ramp' : `in ${s.label}`;
       UI.showDialog('FBO attendant', `"The ${what}, ${v.tail}? Doesn't live here anymore, just comes through. Goes ${spot} when it does. ${away} You with the bank?"`);
@@ -497,39 +500,13 @@ function airportTalk(job, place) {
   }
 }
 
-// The desk knows every tenant's bay, and isn't supposed to say.
-function askForBay(job, s, away) {
-  const d = job.debtor, v = job.vehicle;
-  const learnt = (how) => {
-    job.plane.spotKnown = true;
-    job.plane.hangar = s.bay;
-    job.notes.push(`FBO desk (${how}): ${v.tail} goes in ${s.label} (${fmt()}).`);
-    saveState(G.state);
-    UI.showDialog('FBO attendant', `"${s.label}. You didn't get it from me."`);
-  };
-  UI.closeDialog();
-  UI.showCard({
-    title: 'FBO desk',
-    html: `<p>"${v.tail}? ${away ? `${away} ` : ''}When it's here it goes in one of the hangars. Which one, I don't give out. Who's asking?"</p>`,
-    options: [
-      { label: `Say you're ${d.first}'s mechanic (${Math.round(PRETEXT_CHANCE * 100)}% chance)`, act: () => {
-        if (rng() < PRETEXT_CHANCE) return learnt("as the owner's mechanic");
-        job.spooked = (job.spooked || 0) + 1;
-        job.notes.push(`The FBO desk didn't buy the mechanic story and said they'd call ${d.first} (${fmt()}).`);
-        saveState(G.state);
-        UI.showDialog('FBO attendant', `"Funny, ${d.first} never mentioned a new mechanic. Let me just give them a call." You don't wait around.`);
-      } },
-      { label: `Slide $${TIP} across the counter (${Math.round(TIP_CHANCE * 100)}% chance)`, act: () => {
-        if (G.state.money < TIP) return UI.toast(`You don't have $${TIP}.`, 'bad');
-        G.state.money -= TIP;
-        Prep.addCost(job, 'FBO tip', TIP);
-        if (rng() < TIP_CHANCE) return learnt('for a tip');
-        saveState(G.state);
-        UI.showDialog('FBO attendant', '"Appreciate it." The bill disappears. "Still can\'t help you."');
-      } },
-      { label: 'Never mind' },
-    ],
-  });
+// The desk gave up the bay. casework.js has already played out how you got it out of them (`how`).
+function tellBay(job, s, away, how) {
+  job.plane.spotKnown = true;
+  job.plane.hangar = s.bay;
+  job.notes.push(`FBO desk (${how}): ${job.vehicle.tail} goes in ${s.label} (${fmt()}).`);
+  saveState(G.state);
+  UI.showDialog('FBO attendant', `"${s.label}.${away ? ` ${away}` : ''} You didn't get it from me."`);
 }
 
 // ============================================================================================

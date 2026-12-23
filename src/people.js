@@ -39,6 +39,23 @@ export function makeCharacter(rng, { gender, id } = {}) {
   return new Character(rig, outfitFor(rig, look.outfit), look, { seed });
 }
 
+// Big Rick is one particular man: overalls, a red flannel, a cap and a lot of him.
+const RICK_LOOK = {
+  rig: 'm',
+  outfit: { head: 'm_Casual_2', body: 'm_Farmer', legs: 'm_Farmer', feet: 'm_Farmer', hat: 'cap', glasses: null },
+  colors: {
+    [SLOT.TOP]: 0x8a3b2e, [SLOT.TOP2]: 0x2a3a57, [SLOT.TOP3]: 0x41597a, [SLOT.BOTTOM]: 0x2a3a57, [SLOT.BOTTOM2]: 0x222f48,
+    [SLOT.SHOE]: 0x3d2c1e, [SLOT.SHOE2]: 0x241a12, [SLOT.HAT]: 0x6e2a22, [SLOT.HAT2]: 0xd9d6cf,
+  },
+  skin: 0xc68c6a, hair: 0x8a8682,
+  sleeves: 'bare', gloves: 0x8a6a3a, pattern: 2, patternColor: 0x2c1a16, inner: null, belt: null,
+  stubble: 1, lips: 0.4, girth: 0.042, height: 1.03, width: 1.16, headScale: 0.95,
+};
+export function makeBigRick() {
+  const rig = RIGS[RICK_LOOK.rig];
+  return new Character(rig, outfitFor(rig, RICK_LOOK.outfit), RICK_LOOK, { seed: 11 });
+}
+
 let jacketPrint = null;
 export function makePlayerCharacter() {
   const look = PLAYER_LOOK;
