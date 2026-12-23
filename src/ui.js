@@ -181,7 +181,9 @@ const CONTROLS = {
   boat: [['W S', 'throttle'], ['A D', 'steer'], ['Tab', 'phone'], ['M', 'map'], ['C', 'camera']],
 };   // flying: the instrument panel lists its own
 const HELP_MS = 15000;                          // how long the controls stay up after you switch
-const controlsHtml = (mode) => (CONTROLS[mode] || []).map(([k, v]) => `<span><kbd>${k}</kbd>${v}</span>`).join('');
+// L is the night lighting's flashlight: only mentioned when that module (which sets G.night) is there.
+const controlsFor = (mode) => (mode === 'foot' && G.night ? [...CONTROLS.foot, ['L', 'flashlight']] : CONTROLS[mode] || []);
+const controlsHtml = (mode) => controlsFor(mode).map(([k, v]) => `<span><kbd>${k}</kbd>${v}</span>`).join('');
 let helpUntil = 0;
 
 export function updateHUD() {
