@@ -46,6 +46,7 @@ uniform vec4 uInner;     // shirt colour under an open jacket, half width of the
 uniform vec4 uPattern;   // rgb, kind (1 stripes, 2 plaid, 3 pinstripe)
 uniform vec4 uBand;      // rgb, height (reflective band)
 uniform vec4 uCut;       // zip strength, collar height, stubble strength, waist height
+uniform float uFill;     // soft light on this person alone, so a face reads at a doorway at night
 varying vec4 vPal;
 varying vec3 vRest;
 varying float vSlot;
@@ -117,6 +118,7 @@ export function makePersonMaterial() {
     uPattern: { value: new THREE.Vector4(0, 0, 0, 0) },
     uBand: { value: new THREE.Vector4(0, 0, 0, 0) },
     uCut: { value: new THREE.Vector4(0, 0, 0, 1) },
+    uFill: { value: 0 },
   };
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
   m.userData.uniforms = u;
@@ -128,7 +130,9 @@ export function makePersonMaterial() {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAGMENT_PARS}`)
       .replace('#include <color_fragment>', FRAGMENT)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = hhRough;');
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = hhRough;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+totalEmissiveRadiance += diffuseColor.rgb * uFill * (0.4 + 0.6 * max(dot(normal, vec3(0.45, 0.45, 0.77)), 0.0));`);
   };
   m.customProgramCacheKey = () => 'hh-person';
   return m;
