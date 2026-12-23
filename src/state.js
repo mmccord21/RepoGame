@@ -1,5 +1,7 @@
 // Career state: money, reputation, upgrades. Saved to localStorage.
 
+import { migrateSave } from './migrate.js';
+
 const KEY = 'repogame.save.v1';
 
 export const UPGRADES = [
@@ -25,7 +27,7 @@ export const UPGRADES = [
 
 // Goals shown locked on the Shop tab until done(state) says otherwise.
 export const FUTURE = [
-  { name: 'Pilot certificate', desc: 'Unlocks plane files. Take the checkride at Westfield Flight School ($3,000). Needs your own truck.', rep: 25, done: (s) => !!s.licenses?.pilot },
+  { name: 'Pilot certificate', desc: 'Unlocks plane files. Take the checkride at Westfield Flight School, in Westfield ($3,000). Needs your own truck.', rep: 25, done: (s) => !!s.licenses?.pilot },
 ];
 
 export function newState() {
@@ -33,13 +35,18 @@ export function newState() {
     money: 150, rep: 0, day: 1, hours: 9.0,
     upgrades: {}, jobsDone: 0, jobsFailed: 0, earned: 0,
     job: null, offers: null, introSeen: false,
+    town: 'hollis', trip: null,        // which town you're in; the highway drive in progress, if any
+    mapVersion: 2,                     // 2: the map split into towns (migrate.js brings older saves over)
   };
 }
 
 export function loadState() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return Object.assign(newState(), JSON.parse(raw));
+    if (raw) {
+      const save = JSON.parse(raw);
+      return Object.assign(newState(), save.mapVersion ? save : migrateSave(save));
+    }
   } catch (e) { /* ignore */ }
   return newState();
 }

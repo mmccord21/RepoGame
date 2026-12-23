@@ -1,5 +1,6 @@
-// Lake + Lakeside Marina north of town, and the Bayside Recovery yard across the water.
-// Adds: a spur road, marina lot + office (a Place), three piers with 36 slips, the water and shores,
+// A town's water north of the streets: a marina and a recovery yard across from it. Port Hollis has
+// the lake and Lakeside Marina; other towns pass their own description (towns.js `marina`).
+// Adds: a spur road, marina lot + office (a Place), piers and slips, the water and shores,
 // walkable dock areas (for on-foot mode), boat colliders and the delivery zone for repo'd boats.
 import * as THREE from 'three';
 import { Kit, SURF, matrix, meshes, materials, shadeGeometry, textWidth, night } from './boatkit.js';
@@ -9,13 +10,20 @@ import { mulberry32 } from './game.js';
 export const SHORE_Z = 340;          // water starts here (north of town)
 const WATER_Y = 0.05;
 export const DOCK_Y = 0.55;          // dock deck height above the water
-const PIERS = [{ x: -32, letter: 'A' }, { x: 0, letter: 'B' }, { x: 32, letter: 'C' }];
-const PIER_LEN = 62, HALF = 1.3;
-const RAMP_X = -50;
+const HALF = 1.3;
+// Where things stand, by number of piers: the walkway's half length, the ramp, the lot, the office,
+// parking rows [first x, z, stalls], the recovery yard and how far out the shore gets its detail.
+const LAYOUTS = {
+  3: { walk: 36, lamps: 16, rampX: -50, lot: [-70, 70], office: 48, stalls: [[-60, 310, 10], [-60, 326, 6]], yard: { x: 260, z: 520, w: 100, d: 120 }, near: 190, reeds: [78, 270] },
+  2: { walk: 20, lamps: 8, rampX: -34, lot: [-52, 62], office: 36, stalls: [[-42, 310, 5], [-42, 326, 3]], yard: { x: 120, z: 450, w: 60, d: 90 }, near: 120, reeds: [60, 200] },
+};
 const PLANKS = [0x776650, 0x6a5a46, 0x82705a, 0x625340, 0x73634e];
 
-export function buildLake(scene, world) {
-  const lake = { slips: [], walkRects: [], boatColliders: [], water: { minX: -620, maxX: 620, minZ: SHORE_Z, maxZ: 980 } };
+export function buildLake(scene, world, spec) {
+  const at = LAYOUTS[spec.piers], RAMP_X = at.rampX;
+  const PIERS = Array.from({ length: spec.piers }, (_, i) => ({ x: (i - (spec.piers - 1) / 2) * 32, letter: 'ABC'[i] }));
+  const PIER_LEN = spec.rows * 9 + 8;
+  const lake = { slips: [], walkRects: [], boatColliders: [], water: { minX: -spec.water.x, maxX: spec.water.x, minZ: SHORE_Z, maxZ: spec.water.maxZ } };
   const texLoader = new THREE.TextureLoader();
   const tex = (name, f, srgb) => {
     const t = texLoader.load(`/textures/${name}/${f}.jpg`);
@@ -49,27 +57,26 @@ export function buildLake(scene, world) {
     if (Math.abs(t.x) < 14 && t.z > world.B2 - 6) world.treeSpots.splice(i, 1);
   }
 
-  // --- spur road: Cedar St continues north as Marina Rd
+  // --- spur road: the middle street continues north to the water
   const asphalt = pbr('asphalt_02', 8, { color: 0x8c8c8c });
   const roadFrom = world.edge, roadTo = 302;
   const road = new THREE.Mesh(new THREE.PlaneGeometry(14, roadTo - roadFrom), asphalt);
   road.rotation.x = -Math.PI / 2; road.position.set(0, 0.022, (roadFrom + roadTo) / 2); road.receiveShadow = true;
   scene.add(road);
-  world.roads.push({ name: 'Marina Rd', axis: 'z', coord: 0, from: roadFrom, to: roadTo, width: 14, spur: true });
+  world.roads.push({ name: spec.road, axis: 'z', coord: 0, from: roadFrom, to: roadTo, width: 14, spur: true });
 
   // --- marina parking lot and office
-  const lot = { minX: -70, maxX: 70, minZ: 302, maxZ: SHORE_Z };
+  const lot = { minX: at.lot[0], maxX: at.lot[1], minZ: 302, maxZ: SHORE_Z };
   const lotMesh = new THREE.Mesh(new THREE.PlaneGeometry(lot.maxX - lot.minX, lot.maxZ - lot.minZ), pbr('asphalt_02', 8, { color: 0x777777 }));
   lotMesh.rotation.x = -Math.PI / 2; lotMesh.position.set(0, 0.03, (lot.minZ + lot.maxZ) / 2); lotMesh.receiveShadow = true;
   scene.add(lotMesh);
-  const ox = 48, oz = 312;
+  const ox = at.office, oz = 312;
   collide(ox - 9, ox + 9, oz - 6, oz + 6);
   const parking = [];
-  for (let k = 0; k < 10; k++) parking.push({ x: -60 + k * 6, z: 310, rot: 0 });
-  for (let k = 0; k < 6; k++) parking.push({ x: -60 + k * 6, z: 326, rot: Math.PI });
+  for (const [x, z, n] of at.stalls) for (let k = 0; k < n; k++) parking.push({ x: x + k * 6, z, rot: z < 320 ? 0 : Math.PI });
   world.places.push({
-    id: 'marina', name: 'Lakeside Marina', kind: 'marina', address: '1 Marina Rd', lot,
-    door: { x: ox - 3, z: oz - 7 }, parking, open: [7, 19], witnesses: 2,
+    id: 'marina', name: spec.name, kind: 'marina', address: spec.address, lot,
+    door: { x: ox - 3, z: oz - 7 }, parking, open: spec.open, witnesses: spec.liveaboards ? 2 : 1,
   });
 
   // vehicles can't drive into the lake (on-foot ignores vehicleOnly colliders so you can walk onto the piers)
@@ -82,8 +89,8 @@ export function buildLake(scene, world) {
     pools.push({ x, y: y + 0.02, z, r: pool });
   };
 
-  chunk((k) => officeBuilding(k, ox, oz, R, lampPost));
-  chunk((k) => parkingPaint(k));
+  chunk((k) => officeBuilding(k, ox, oz, R, lampPost, spec));
+  chunk((k) => parkingPaint(k, at.stalls));
 
   // --- boat ramp
   chunk((k) => {
@@ -94,22 +101,22 @@ export function buildLake(scene, world) {
   });
 
   // --- shoreline: a concrete cap with boulders at its foot, reeds where nobody ties up
-  for (let x0 = -620; x0 < 620; x0 += 155) {
+  for (let x0 = -spec.water.x; x0 < spec.water.x; x0 += 155) {
     chunk((k) => {
-      const x1 = x0 + 155;
+      const x1 = Math.min(x0 + 155, spec.water.x);
       for (const [a, b] of [[x0, Math.min(x1, RAMP_X - 4.3)], [Math.max(x0, RAMP_X + 4.3), x1]]) {
         if (b <= a) continue;
         k.box((a + b) / 2, 0.17, SHORE_Z - 0.55, b - a, 0.36, 0.75, 0x9b968b, SURF.rock);
       }
       for (let x = x0; x < x1;) {
-        const near = Math.abs(x) < 190;
+        const near = Math.abs(x) < at.near;
         x += near ? R(0.4, 0.75) : R(1.6, 3.2);
         if (Math.abs(x - RAMP_X) < 4.8) continue;
         rock(k, x, R(-0.04, 0.09), SHORE_Z + R(-0.05, 0.75), R(0.25, 0.55), rnd);
         if (near && rnd() < 0.55) rock(k, x + R(-0.3, 0.3), R(-0.06, 0.03), SHORE_Z + R(0.6, 1.5), R(0.18, 0.4), rnd);
       }
       for (let x = x0; x < x1; x += R(2, 7)) {
-        if (Math.abs(x) < 78 || Math.abs(x) > 270) continue;
+        if (Math.abs(x) < at.reeds[0] || Math.abs(x) > at.reeds[1]) continue;
         reeds(k, x, SHORE_Z + R(1.1, 3.4), rnd);
       }
     });
@@ -148,16 +155,16 @@ export function buildLake(scene, world) {
   };
 
   chunk((k) => {
-    pier(k, -36, 36, SHORE_Z - 1, SHORE_Z + 2.5, { piles: false });
-    for (let x = -36; x <= 36; x += 6) piling(k, x, SHORE_Z + 2.6, R);
-    for (const x of [-35.4, -16, 16, 35.4]) lampPost(k, x, DOCK_Y, SHORE_Z - 0.6, 2.7);
+    pier(k, -at.walk, at.walk, SHORE_Z - 1, SHORE_Z + 2.5, { piles: false });
+    for (let x = -at.walk; x <= at.walk; x += 6) piling(k, x, SHORE_Z + 2.6, R);
+    for (const x of [0.6 - at.walk, -at.lamps, at.lamps, at.walk - 0.6]) lampPost(k, x, DOCK_Y, SHORE_Z - 0.6, 2.7);
     for (const P of PIERS) pierSign(k, P, DOCK_Y, SHORE_Z + 2.3);
   });
 
   for (const P of PIERS) {
     chunk((k) => {
       pier(k, P.x - HALF, P.x + HALF, SHORE_Z + 2.5, SHORE_Z + PIER_LEN);
-      for (let n = 0; n < 6; n++) {
+      for (let n = 0; n < spec.rows; n++) {
         const zc = SHORE_Z + 10 + n * 9, fz = zc + 4.5;
         for (const side of [-1, 1]) {
           // finger pier between slips
@@ -190,15 +197,16 @@ export function buildLake(scene, world) {
     });
   }
 
-  // --- Bayside Recovery: a fenced yard on the far east shore where repo'd boats are delivered
-  const rx = 260, rz = 520;
-  lake.boatColliders.push({ minX: rx + 10, maxX: rx + 110, minZ: rz - 60, maxZ: rz + 60 });
-  chunk((k) => baysideYard(k, rx, rz, rnd, lampPost));
+  // --- the recovery yard: fenced, across the water to the east, where repo'd boats are delivered
+  const { x: rx, z: rz, w: yw, d: yd } = at.yard;
+  lake.boatColliders.push({ minX: rx + 10, maxX: rx + 10 + yw, minZ: rz - yd / 2, maxZ: rz + yd / 2 });
+  chunk((k) => baysideYard(k, rx, rz, rnd, lampPost, yw, yd / 2, spec.recovery.toUpperCase()));
   chunk((k) => {
     pier(k, rx - 14, rx + 10, rz - 1.3, rz + 1.3);
     for (const [dx, dz] of [[-16, -9], [-16, 9], [0, 12], [0, -12]]) buoy(k, rx + dx, rz + dz, 0.5);
   });
-  lake.recovery = { x: rx - 7, z: rz + 7, radius: 9, name: 'Bayside Recovery', dock: { x: rx - 2, z: rz } };
+  lake.recovery = { x: rx - 7, z: rz + 7, radius: 9, name: spec.recovery, dock: { x: rx - 2, z: rz },
+    yard: { minX: rx + 10, minZ: rz - yd / 2, w: yw, d: yd } };
   chunk((k) => {            // small floats ring the spot where a boat can be handed over
     for (let i = 0; i < 18; i++) {
       const a = (i / 18) * Math.PI * 2, x = lake.recovery.x + Math.cos(a) * 9, z = lake.recovery.z + Math.sin(a) * 9;
@@ -365,9 +373,9 @@ function boardText(k, text, x, y, z, h, color, style = 'block') {
   k.letters(text, (a, b) => [x + w / 2 - a, y - h / 2 + b, z], h, color, { style });
 }
 
-function officeBuilding(k, ox, oz, R, lampPost) {
+function officeBuilding(k, ox, oz, R, lampPost, spec) {
   const x0 = ox - 9, x1 = ox + 9, z0 = oz - 5.6, z1 = oz + 6, H = 3.5;
-  const WALL = 0xc9c0a6, TRIM = 0xf0ede3, ROOF = 0x2c4a63;
+  const WALL = spec.wall, TRIM = 0xf0ede3, ROOF = spec.roof;
   k.box(ox, H / 2, (z0 + z1) / 2, 18, H, z1 - z0, WALL, SURF.siding);
   k.box(ox, 0.2, (z0 + z1) / 2, 18.12, 0.4, z1 - z0 + 0.12, 0x5d584e, SURF.rock);
   for (const x of [x0, x1]) for (const z of [z0, z1]) k.box(x, H / 2, z, 0.22, H, 0.22, TRIM, SURF.paint);
@@ -392,7 +400,7 @@ function officeBuilding(k, ox, oz, R, lampPost) {
     k.box(dx, 1.66, -0.055, 0.7, 0.8, 0.01, 0x2a2314, SURF.lamp);
     k.box(dx - 0.4, 1.12, -0.07, 0.06, 0.16, 0.05, 0xc9a861, SURF.steel);
     for (const x of [ox - 7, ox + 0.6, ox + 3.8, ox + 7]) window_(k, x, 1.75, 1.7, 1.25);
-    boardText(k, 'OPEN 7-7', dx + 1.45, 1.8, -0.02, 0.22, 0x17405c);
+    boardText(k, spec.hours, dx + 1.45, 1.8, -0.02, 0.22, 0x17405c);
   });
   for (const [x, z, turn] of [[x0, oz - 1.5, Math.PI / 2], [x0, oz + 3, Math.PI / 2], [x1, oz - 1.5, -Math.PI / 2], [x1, oz + 3, -Math.PI / 2]]) {
     k.within(matrix(x, 0, z, 0, turn, 0), () => window_(k, 0, 1.85, 1.5, 1.2));
@@ -401,7 +409,13 @@ function officeBuilding(k, ox, oz, R, lampPost) {
   // the name, on a board standing on the porch roof
   k.box(ox - 0.5, 4.05, pz + 0.3, 10.4, 1.15, 0.12, 0x14405c, SURF.gelcoat);
   k.box(ox - 0.5, 4.05, pz + 0.31, 10.62, 1.36, 0.08, TRIM, SURF.paint);
-  boardText(k, 'LAKESIDE MARINA', ox - 0.5, 4.06, pz + 0.225, 0.78, 0xf6f2e6);
+  boardText(k, spec.sign, ox - 0.5, 4.06, pz + 0.225, 0.78, 0xf6f2e6);
+  if (spec.extra) {       // a painted board out by the flagpole
+    const bx = ox - 13.5, bz = pz - 1.5;
+    k.box(bx, 1.5, bz, 3.4, 0.95, 0.1, 0xf0ede3, SURF.paint);
+    for (const s of [-1.4, 1.4]) k.box(bx + s, 0.55, bz + 0.02, 0.12, 1.1, 0.12, 0x6b5238, SURF.wood);
+    boardText(k, spec.extra, bx, 1.5, bz - 0.065, 0.46, 0x8a2a1c);
+  }
   for (const x of [ox - 5, ox + 4]) k.box(x, 3.3, pz + 0.34, 0.1, 0.7, 0.1, 0x14405c, SURF.paint);
 
   // porch clutter: ice chest, bench, bin, life ring
@@ -434,18 +448,19 @@ function officeBuilding(k, ox, oz, R, lampPost) {
   lampPost(k, x0 - 1.2, 0, z0 - 4, 4.4, 7);
 }
 
-function parkingPaint(k) {
+function parkingPaint(k, stalls) {
   const line = 0xcfccc0;
-  for (const [z, n, stop] of [[310, 10, 307.4], [326, 6, 328.6]]) {
-    for (let i = 0; i <= n; i++) k.box(-63 + i * 6, 0.034, z, 0.12, 0.012, 5.4, line, SURF.matte);
-    for (let i = 0; i < n; i++) k.box(-60 + i * 6, 0.1, stop, 2, 0.14, 0.24, 0xb8b3a6, SURF.rock);
+  for (const [x, z, n] of stalls) {
+    const stop = z < 320 ? z - 2.6 : z + 2.6;
+    for (let i = 0; i <= n; i++) k.box(x - 3 + i * 6, 0.034, z, 0.12, 0.012, 5.4, line, SURF.matte);
+    for (let i = 0; i < n; i++) k.box(x + i * 6, 0.1, stop, 2, 0.14, 0.24, 0xb8b3a6, SURF.rock);
   }
 }
 
-function baysideYard(k, rx, rz, rnd, lampPost) {
-  const x0 = rx + 10, x1 = rx + 110, z0 = rz - 60, z1 = rz + 60;
-  k.box((x0 + x0 + 30) / 2, 0.05, rz, 30, 0.5, 120, 0x8f8b81, SURF.rock);          // concrete apron
-  k.box((x0 + 30 + x1) / 2, 0.02, rz, x1 - x0 - 30, 0.46, 120, 0x55683a, SURF.rock);   // rough grass behind
+function baysideYard(k, rx, rz, rnd, lampPost, width, half, title) {
+  const x0 = rx + 10, x1 = x0 + width, z0 = rz - half, z1 = rz + half;
+  k.box((x0 + x0 + 30) / 2, 0.05, rz, 30, 0.5, half * 2, 0x8f8b81, SURF.rock);          // concrete apron
+  k.box((x0 + 30 + x1) / 2, 0.02, rz, x1 - x0 - 30, 0.46, half * 2, 0x55683a, SURF.rock);   // rough grass behind
   for (let z = z0; z < z1; z += 0.8 + rnd() * 0.6) rock(k, x0 - rnd() * 0.5, 0, z, 0.3 + rnd() * 0.35, rnd);
   for (let x = x0; x < x1; x += 1.6 + rnd()) for (const z of [z0, z1]) rock(k, x, 0, z, 0.35 + rnd() * 0.3, rnd);
 
@@ -459,8 +474,8 @@ function baysideYard(k, rx, rz, rnd, lampPost) {
   k.box(face, 1.45, rz - 5.5, 0.08, 2.3, 1.1, 0x2b3138, SURF.gelcoat);
   k.within(matrix(face + 0.02, 0.3, rz - 2.6, 0, Math.PI / 2, 0), () => window_(k, 0, 1.8, 1.6, 1.1));
   k.box(face - 0.06, 4.95, rz - 0.5, 0.1, 0.95, 11.4, 0x6e2418, SURF.gelcoat);
-  const w = textWidth('BAYSIDE RECOVERY', 0.66, 'block');
-  k.letters('BAYSIDE RECOVERY', (a, b) => [face - 0.125, 4.64 + b, rz - 0.5 - w / 2 + a], 0.66, 0xf6f2e6, { style: 'block' });
+  const w = textWidth(title, 0.66, 'block');
+  k.letters(title, (a, b) => [face - 0.125, 4.64 + b, rz - 0.5 - w / 2 + a], 0.66, 0xf6f2e6, { style: 'block' });
 
   // travel lift, yellow steel
   const Y = 0xd9a21c;

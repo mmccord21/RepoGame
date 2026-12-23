@@ -28,6 +28,22 @@ const BOARDS = {
   'Quick Stop': { bg: '#1f7a4d', fg: '#ffffff', sub: 'SNACKS  ·  COFFEE  ·  ICE' },
   'Hometown Hardware': { bg: '#a4271d', fg: '#fff4d6', sub: 'KEYS CUT  ·  LUMBER  ·  PAINT' },
   'Sunrise Plastics': { bg: '#2c5878', fg: '#ffd35c', sub: 'MOLDING & FABRICATION' },
+  // Cedar Valley
+  'The Pitchfork': { bg: '#3a2412', fg: '#f0c46a', serif: true, sub: 'BEER  ·  DARTS  ·  FISH FRY' },
+  'Miller Grain Co.': { bg: '#6a5a34', fg: '#fbf0cf', serif: true, sub: 'GRAIN  ·  FEED  ·  SCALES' },
+  'Prairie View Apartments': { bg: '#4a4a2c', fg: '#f0e8c8', serif: true, sub: 'NOW LEASING' },
+  'Harvest Motor Inn': { bg: '#3a1f10', fg: '#ffcf5a', serif: true, sub: 'CLEAN ROOMS  ·  TRUCK PARKING' },
+  'The Grange Diner': { bg: '#7c3426', fg: '#fdf0d5', serif: true, sub: 'BREAKFAST ALL DAY  ·  PIE' },
+  'Cedar Valley Co-op': { bg: '#2f5a2c', fg: '#f4f1d8', sub: 'SEED  ·  HARDWARE  ·  PROPANE' },
+  // Westfield
+  'The Copper Tap': { bg: '#3b2116', fg: '#f2b27a', serif: true, sub: 'CRAFT BEER  ·  KITCHEN' },
+  'Grove Auto Body': { bg: '#23414f', fg: '#ffffff', sub: 'COLLISION  ·  PAINT' },
+  'Westfield Clinic': { bg: '#f4f7f8', fg: '#2a6f55', border: '#2a6f55', sub: 'WALK-INS WELCOME' },
+  'Maple Grove Apartments': { bg: '#35452f', fg: '#efe6cf', serif: true, sub: '1 & 2 BEDROOM UNITS' },
+  'Linden Motor Lodge': { bg: '#1f3326', fg: '#d9f27a', serif: true, sub: 'DAILY & WEEKLY' },
+  'Westfield Fitness': { bg: '#1f2a36', fg: '#6fd3ff', sub: 'OPEN 5 TO 10' },
+  'Brick Oven Diner': { bg: '#8f3b28', fg: '#fff3e0', serif: true, sub: 'PIZZA  ·  SOUP  ·  COFFEE' },
+  'Corner Market': { bg: '#1b5f78', fg: '#ffffff', sub: 'GROCERIES  ·  DELI' },
 };
 const boardKey = (atlas, name) => atlas.board(name, BOARDS[name] || {});
 
@@ -523,6 +539,11 @@ const WORK = {
     collide([22, 24.6, 0.25, 0.95]);
   },
 };
+
+// Other towns' businesses built on the same plans.
+WORK['Miller Grain Co.'] = WORK['Sunrise Plastics'];      // the bins suit a grain dealer
+WORK['Grove Auto Body'] = WORK['Hendrix Auto Body'];
+WORK['Westfield Clinic'] = WORK['Mercy Clinic'];
 
 function work(c) {
   (WORK[c.s.name] || WORK['Tri-County Warehouse'])(c);

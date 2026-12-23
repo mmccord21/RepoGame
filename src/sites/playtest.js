@@ -7,13 +7,19 @@ import * as UI from '../ui.js';
 import { backToTruck, buildTruck } from '../player.js';
 import { pullCase } from '../casework.js';
 import { WESTFIELD } from './flightschool.js';
+import { TOWNS } from '../towns.js';
+import { depart } from '../travel.js';
 
 const SPOTS = {
-  yard: { name: "Big Rick's yard", x: -205, z: -210 },
-  marina: { name: 'Marina', x: 0, z: 300 },
-  airfield: { name: 'Cedar Valley Airfield', x: 470, z: -55 },
-  school: { name: 'Flight school', x: -395, z: 0, rot: WESTFIELD.lot.rot },
+  yard: { town: 'hollis', name: "Big Rick's yard", x: -80.5, z: -112 },
+  marina: { town: 'hollis', name: 'Marina', x: 0, z: 300 },
+  reservoir: { town: 'cedar', name: 'Reservoir', x: 0, z: 300 },
+  airfield: { town: 'cedar', name: 'Cedar Valley Airfield', x: 470, z: -55 },
+  school: { town: 'westfield', name: 'Flight school', x: -395, z: 0, rot: WESTFIELD.lot.rot },
 };
+// The spots in this town, and the drive to the others.
+const places = () => Object.entries(SPOTS).filter(([, s]) => s.town === G.state.town).map(([id, s]) => button('ptGo', s.name, id)).join('')
+  + Object.values(TOWNS).filter((t) => t.id !== G.state.town).map((t) => button('ptDrive', `Drive to ${t.name}`, t.id)).join('');
 
 const button = (act, label, arg = '') => `<button class="ghost" data-act="${act}" data-arg="${arg}" style="margin:6px 6px 0 0">${label}</button>`;
 
@@ -53,7 +59,7 @@ export const playtest = {
       <div class="meta" style="margin-top:10px">Ring me a file</div>
       ${button('ptRing', 'Car', 'car')}${button('ptRing', 'Boat', 'boat')}${button('ptRing', 'Plane', 'plane')}${G.state.job ? button('ptDrop', 'Drop current case first') : ''}
       <div class="meta" style="margin-top:10px">Put my truck at</div>
-      ${Object.entries(SPOTS).map(([id, s]) => button('ptGo', s.name, id)).join('')}</div>`;
+      ${places()}</div>`;
   },
 
   phoneAction(act, arg) {
@@ -64,6 +70,7 @@ export const playtest = {
     else if (act === 'ptDrop') { if (s.job) pullCase(); }
     else if (act === 'ptRing') ring(arg);
     else if (act === 'ptGo') goTo(arg);
+    else if (act === 'ptDrive') { if (G.mode !== 'truck') backToTruck(); UI.closePhone(); depart(arg); return; }
     else return;
     saveState(s);
   },

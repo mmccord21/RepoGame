@@ -58,3 +58,8 @@ import { scenery } from './scenery.js';
 // scenery isn't either: it draws the town's buildings and streets.
 export const SITES = [lake, town, airstrip, flightschool, planerepo, scenery];
 if (import.meta.env?.DEV) SITES.push(playtest);   // phone ⚙ shortcuts while developing
+
+// Only the town you're in is built. These are in the towns that have somewhere to put them; the rest
+// are in every town.
+const ONLY_IN = { lake: (t) => !!t.marina, airstrip: (t) => !!t.airfield, flightschool: (t) => !!t.school };
+export const sitesFor = (town) => SITES.filter((s) => !ONLY_IN[s.id] || ONLY_IN[s.id](town));

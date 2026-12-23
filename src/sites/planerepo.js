@@ -1,9 +1,10 @@
 // The plane repo (DESIGN §11 Phase C, Wave 3): a single-engine case end to end.
 //   call → flight tracker → travel → Cedar Valley Airfield → prep / pre-flight → takeoff → flight →
 //   delivery at Westfield → settlement.
-// Not a place of its own: it rides on the airstrip (src/sites/airstrip.js, where the case plane parks)
-// and the flight school field (src/sites/flightschool.js, the lender's delivery ramp), and plugs into
-// the shared systems through the site hooks (src/sites/index.js). Exposed as G.planeRepo.
+// Not a place of its own: it rides on the airstrip in Cedar Valley (src/sites/airstrip.js, where the
+// case plane parks) and the flight school field in Westfield (src/sites/flightschool.js, the lender's
+// delivery ramp), and plugs into the shared systems through the site hooks (src/sites/index.js).
+// Exposed as G.planeRepo.
 //
 //   Tracker   Every plane case gets a hidden routine (tracker.js generatePlane, seeded by the case):
 //             the owner keeps the plane at another field and only brings it to Cedar Valley (QCVA) on
@@ -23,8 +24,10 @@
 //             paperwork are decisions (prep.js planeChoices). Noise and witnesses fill the shared meter;
 //             full, and somebody calls the owner, who shows up with a deputy if you're still there.
 //   Pre-flight  preflight.js walk-around; Enter climbs in. Skipped items bite in the flight model.
-//   Flight    The shared 'plane' ride mode (planeride.js). Taxi, take off on runway 9, turn back west,
-//             land on Westfield's runway 27 and stop. Self-serve fuel at the pump (G) if you're low.
+//   Flight    The shared 'plane' ride mode (planeride.js). Taxi, take off on runway 9 at Cedar Valley and
+//             turn west. The cruise is a card (fuel, weather, an oil warning): the airplane is saved on the
+//             job, the game reloads into Westfield, and you fly the approach to runway 27 there and stop.
+//             Self-serve fuel at the Cedar Valley pump (G) if you're low.
 //   Delivery  The lender's broker signs for it; a driver brings your truck over (charged to the case);
 //             casework.startSettlement() runs the surprises and the P&L. A wreck loses the file;
 //             an off-airport landing in one piece means the lender trucks it out at your expense.
@@ -40,10 +43,13 @@ import * as UI from '../ui.js';
 import * as Biz from '../company.js';
 import { G, keys, rng, mulberry32, fmt, fmtHour, absHours } from '../game.js';
 import { putOnFoot } from '../player.js';
+import { loadPlane } from '../planemodel.js';
+import { tripBetween } from '../towns.js';
+import { departByAir } from '../travel.js';
 import { pullCase, startSettlement, passTime, callSpecialist } from '../casework.js';
 import { CEDAR, caseSpot, homeSpot, airstrip } from './airstrip.js';
 import { WESTFIELD } from './flightschool.js';
-import { enterRide, exitRide, readInput, applyFlightFog, renderHud, kb, flying } from '../planeride.js';
+import { enterRide, exitRide, readInput, applyFlightFog, renderHud, kb, flying, CAM } from '../planeride.js';
 
 const LOCAL = 'QCVA';                         // Cedar Valley on the tracker map
 const LOITER_WARN = 2.5, LOITER_MAX = 4;      // game hours at the field with no plane and no committed window
@@ -51,7 +57,7 @@ const RECORDS_FEE = 600, RECORDS_HOURS = 3;   // county hangar lease records
 const DEG = Math.PI / 180;
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const money = (n) => `$${Math.round(n).toLocaleString()}`;
-const TRUCK_SHUTTLE = 85;                      // a driver brings your truck to the delivery field
+const TRUCK_SHUTTLE = 85 + tripBetween('cedar', 'westfield').gas;   // a driver and gas to get your truck to the delivery field
 const RAMP_FINE = 1500;
 const PROP_OVERHAUL = 3500;
 const LOW_FUEL_GAL = 0.8;                     // taxi + a direct hop to Westfield burns about 1.1 (fuelScale 6)
@@ -62,11 +68,18 @@ const LAND_HDG = WESTFIELD.RWY_HDG;            // land toward -X on Westfield's 
 const WEST_NUMBERS = { x: WESTFIELD.RWY.x + WESTFIELD.RWY.length / 2, z: WESTFIELD.RWY.z };
 
 // ---------------- Runways / ground the repo plane knows ----------------
+const CRUISE_MIN = 25;                         // game minutes from Cedar Valley to the Westfield approach
+const CRUISE_GAL = 0.8;                        // what the cruise burns (the high-wing; other types scale)
+const CRUISE_SHOWERS = 0.25;                   // chance of weather on the way
+const APPROACH_DIST = 850;                     // m out from the aim point where you get the airplane back
+// Only the town you're in is built: the airfield is in Cedar Valley, the school field in Westfield.
+const inCedar = () => G.world.town === 'cedar';
+const inWestfield = () => !!G.world.def.school;
 const cedarRw = makeRunway({ x: CEDAR.RWY.x, z: CEDAR.RWY.z, heading: Math.PI / 2, length: CEDAR.RWY.length, width: CEDAR.RWY.width, name: 'RWY 9' });
 const westRw = WESTFIELD.runway;
 const inRect = (r, x, z) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
-const atCedar = (x, z) => cedarRw.contains(x, z) || CEDAR.paved.some((r) => inRect(r, x, z));
-const atWestfield = (x, z) => westRw.contains(x, z) || WESTFIELD.paved.some((r) => inRect(r, x, z));
+const atCedar = (x, z) => inCedar() && (cedarRw.contains(x, z) || CEDAR.paved.some((r) => inRect(r, x, z)));
+const atWestfield = (x, z) => inWestfield() && (westRw.contains(x, z) || WESTFIELD.paved.some((r) => inRect(r, x, z)));
 const groundAt = (x, z) => ({ height: 0, surface: atCedar(x, z) || atWestfield(x, z) ? 'runway' : 'grass' });
 
 // ---------------- Module state ----------------
@@ -77,6 +90,7 @@ let lastCheck = null;                         // absHours of the last look at th
 export const planerepo = {
   id: 'planerepo',
   name: 'Plane repo',
+  modes: { plane: { cam: CAM } },   // Cedar Valley has no flight school to declare it
 
   init() {
     G.planeRepo = { isHome, holds, awayLine, inFlight, track: () => track(G.state.job) };
@@ -103,6 +117,10 @@ export const planerepo = {
     const job = G.state.job;
     if (!isPlaneJob(job)) return;
     if (job.delivered && !held && !job.settling && !G.cardOpen) return startSettlement();   // reloaded between the handover and the settlement
+    if (job.plane.cruise && !job.delivered) {                          // in the air between the two towns
+      if (inWestfield() && !held && !G.overlayOpen) resumeApproach(job);
+      return;
+    }
     const now = absHours();
     if (lastCheck === null || now < lastCheck || now - lastCheck >= 0.1) {
       const since = lastCheck === null || now < lastCheck ? 0 : now - lastCheck;   // game hours gone by (waits jump)
@@ -402,7 +420,7 @@ const shopOpen = () => G.state.hours >= SHOP_HOURS[0] && G.state.hours < SHOP_HO
 
 function footPrompts() {
   const W = G.walker, job = G.state.job;
-  if (!W || !isPlaneJob(job) || W.x < 300) return [];
+  if (!W || !isPlaneJob(job) || !inCedar() || W.x < 300) return [];
   if (held) {
     if (held.pf && !held.plane) return [{ d: -10, hold: true, kind: 'preflight', text: 'Pre-flight: hold E at each marker · Enter to climb in and go', getProgress: () => held.pf.progress }];
     const p = held.plane ? held.plane.position : held.p3d.root.position;
@@ -728,7 +746,7 @@ function board() {
   const holder = new THREE.Group();
   holder.add(root);
   held.p3d.setSit?.(false);                  // from here flight.js pitches it, taildragger attitude included
-  const plane = new Plane({ spec: specFor(job.vehicle.model), mesh: holder, groundAt, runways: [cedarRw, westRw], x, z, heading, engine: false, fuelScale: 6 });
+  const plane = new Plane({ spec: specFor(job.vehicle.model), mesh: holder, groundAt, runways: [cedarRw], x, z, heading, engine: false, fuelScale: 6 });
   root.position.set(0, -plane.spec.gearHeight, 0); root.rotation.set(0, 0, 0);
   plane.object.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   G.scene.add(plane.object);
@@ -779,7 +797,8 @@ const STEP_TEXT = {
   lineup: 'Roll onto runway 9 and turn RIGHT (east). Line up on the centerline.',
   takeoff: 'Full power (hold R). At {rotate} kt the ROTATE cue lights: ease back (S).',
   climb: 'Climb straight out to 500 ft.',
-  turn: 'Turn around and fly WEST over town toward Westfield (GPS marker). Hold about 600 ft.',
+  turn: 'Turn around and head WEST (GPS marker) for Westfield. Hold your height.',
+  return: 'Turn back and land at Cedar Valley. Take off again when you\'re ready.',
   final: 'Line up with Westfield runway 27 and come down the glide path: ~{approach} kt, flaps (X).',
   rollout: 'On the ground: brake (Space) and stop on the runway.',
   done: '',
@@ -797,6 +816,7 @@ function stepText(step, spec) {
 function updateFlight(dt) {
   const fl = held.flight, plane = held.plane;
   if (fl.over) { plane.drainEvents(); return; }
+  if (fl.cruising) return;
   plane.update(dt, readInput(dt));
   fl.t += dt;
   const s = plane.state();
@@ -825,7 +845,7 @@ function updateFlight(dt) {
     if (G.world.colliders.some((b) => b.minX > 300 && b.maxX - b.minX <= 100 && !b.vehicleOnly && hit(b))
       || WESTFIELD.buildingBoxes.some((b) => p.y < b.h + 2 && hit(b))) plane.crash('flew into a building');
   }
-  if (!fl.warned.far && Math.hypot(p.x - 0, p.z) > 4500) { fl.warned.far = true; UI.toast('You\'re a long way out. Westfield is WEST of town: follow the GPS arrow.', 'bad'); }
+  if (!fl.warned.far && Math.hypot(p.x, p.z) > 4500) { fl.warned.far = true; UI.toast('You\'re a long way out. Follow the GPS arrow.', 'bad'); }
   checkStep(s);
 }
 
@@ -845,9 +865,82 @@ function checkStep(s) {
     const turning = Math.abs(wrapAngle(s.heading - LAND_HDG)) < 80 * DEG;   // already heading back west
     if (s.agl > 450 / FT || (turning && s.agl > 40)) next('turn', 'Good climb. Now bring it around to the west.');
   } else if (fl.step === 'turn') {
-    const ap = approachInfo(plane, westRw, { landingHeading: LAND_HDG });
-    if (ap.dist > 0 && ap.dist < 2400 && Math.abs(wrapAngle(s.heading - LAND_HDG)) < 50 * DEG) next('final', 'Westfield in sight. Runway 27, straight in.');
+    if (!s.onGround && s.agl > 40 && Math.abs(wrapAngle(s.heading - LAND_HDG)) < 40 * DEG) cruise();
   }
+}
+
+// ---- The cruise to Westfield ----
+// Heading west from Cedar Valley: whatever was skipped in the pre-flight catches up with you here, and
+// the airplane is saved on the job for the other end (only one town is built at a time).
+function cruise() {
+  const fl = held.flight, plane = held.plane, job = G.state.job;
+  fl.cruising = true;
+  const spec = plane.spec, scale = spec.burnFull / SINGLE_PROP.burnFull, burn = CRUISE_GAL * scale * (plane.pre.fuelSiphon ? 2 : 1);
+  const oil = !!plane.pre.oilPressure, showers = !oil && rng() < CRUISE_SHOWERS;
+  const lines = [`60 km to Westfield, about ${CRUISE_MIN} minutes.`,
+    `The fuel gauge reads ${plane.fuelGauge().toFixed(1)} gal. The hop takes about ${burn.toFixed(1)}.`];
+  // extra: minutes added; more: gallons added; wind: on the approach; oilQuits: chance the engine seizes on the way
+  const go = ({ extra = 0, more = 0, wind = 0, oilQuits = 0 } = {}) => {
+    if (plane.fuel < burn + more) {
+      return offField('The engine coughs, coughs again and quits, a long way short of Westfield. You put it down in a bean field.', 'Out of fuel');
+    }
+    if (rng() < oilQuits) return offField('The oil pressure drops to nothing and the engine seizes. You glide it into a hayfield.', 'Engine seized');
+    job.plane.cruise = {
+      fuel: plane.fuel - burn - more, wind, gearDown: plane.gearDown, pre: plane.pre, preFired: plane.preFired,
+      holds: plane.holds, events: held.result?.events || [],
+    };
+    job.notes.push(`En route to Westfield in ${job.vehicle.tail} (${fmt()}).`);
+    departByAir('westfield', CRUISE_MIN + extra);
+  };
+  let options = [{ label: 'Fly it over', act: () => go() }];
+  if (oil) {
+    lines.push('The oil pressure light flickers, then stays on.');
+    options = [{ label: 'Press on at cruise power', act: () => go({ oilQuits: 0.5 }) },
+      { label: 'Throttle back and nurse it (+15 min)', act: () => go({ extra: 15 }) }];
+  } else if (showers) {
+    lines.push('A line of showers is sitting across the route.');
+    options = [{ label: 'Go around it (+15 min, more fuel)', act: () => go({ extra: 15, more: burn * 0.6 }) },
+      { label: 'Duck under it (gusty landing)', act: () => go({ wind: rng() < 0.5 ? -3.5 : 3.5 }) }];
+  }
+  options.push({ label: 'Turn back to Cedar Valley', act: () => { fl.cruising = false; fl.step = 'return'; } });
+  UI.showCard({ title: 'Heading west', html: lines.map((l) => `<p>${l}</p>`).join(''), options });
+}
+
+// The other end: the same airplane, on final for runway 27. Also where a reload in mid-approach lands you.
+function resumeApproach(job) {
+  if (held) return;
+  const c = job.plane.cruise;
+  const L = WESTFIELD.lot, truck = G.truck;            // your truck is being driven over
+  truck.x = L.x; truck.z = L.z; truck.rot = L.rot; truck.speed = 0; truck.sync?.();
+  held = { jobId: job.id, where: 'tie', spot: null, due: null, loading: true };
+  const paint = { color: job.vehicle.color, trim: job.vehicle.trim };
+  loadPlane(undefined, { type: job.vehicle.model, paint, tailNumber: job.vehicle.tail }).then((p3d) => {
+    if (G.state.job !== job || !held?.loading) return;
+    const holder = new THREE.Group();
+    holder.add(p3d.root);
+    p3d.setSit?.(false);
+    const plane = new Plane({ spec: specFor(job.vehicle.model), mesh: holder, groundAt, runways: [westRw], fuelScale: 6 });
+    p3d.root.position.set(0, -plane.spec.gearHeight, 0); p3d.root.rotation.set(0, 0, 0);
+    plane.object.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    G.scene.add(plane.object);
+    // Only what can still bite in the air or on landing: tie-downs, chocks and locks stayed behind.
+    const { noAirspeed, engineStumble, fuelSiphon, fuelSurprise, oilPressure, flatTire } = c.pre;
+    plane.applyPreflight({ noAirspeed, engineStumble, fuelSiphon, fuelSurprise, oilPressure, flatTire });
+    Object.assign(plane.holds, c.holds);
+    plane.preFired = c.preFired;
+    plane.fuel = c.fuel;
+    plane.wind.set(0, 0, c.wind);
+    const aim = { x: WEST_NUMBERS.x - 150, z: WEST_NUMBERS.z };
+    plane.reset({ x: aim.x - Math.sin(LAND_HDG) * APPROACH_DIST, z: aim.z, heading: LAND_HDG,
+      y: APPROACH_DIST * Math.tan(3 * DEG) + plane.spec.gearHeight, speed: plane.spec.vApproach * 1.08, engine: true, throttle: 0.35 });
+    plane.gearDown = c.gearDown; plane.gearPos = c.gearDown ? 1 : 0;
+    Object.assign(held, { loading: false, p3d, plane, holder, pf: null, result: { events: c.events },
+      flight: { step: 'final', t: 0, airstrip: true, airborne: true, over: false, warned: {} } });
+    enterRide(plane, { throttle: 0.35, onBackspace: askAbort });
+    p3d.setLights?.(G.state.hours < 6.5 || G.state.hours >= 19);
+    UI.toast('Westfield ahead. Runway 27, straight in.', 'money');
+    if (c.wind) UI.toast('Gusty crosswind. Keep it lined up.', 'bad');
+  }).catch((e) => { console.warn('Plane repo: plane failed to load', e); held = null; });
 }
 
 function next(step, note) {
@@ -909,8 +1002,9 @@ function flightKey(code) {
 
 function askAbort() {
   const plane = held?.plane;
-  if (!plane || held.flight.over) return;
+  if (!plane || held.flight.over || held.flight.cruising) return;
   if (!plane.onGround) { UI.toast('You\'re flying. Land it: Westfield is the lender\'s field.', 'bad'); return; }
+  if (inWestfield()) { UI.toast('Brake to a stop and it\'s theirs.'); return; }
   if (plane.crashed) return;
   UI.showCard({ title: 'Shut it down?', html: '<p>Pull the mixture, climb out and leave it where it sits. You can climb back in.</p>',
     options: [{ label: 'Keep going' }, { label: 'Shut down and climb out', act: climbOut }] });
@@ -937,7 +1031,7 @@ function updateHud() {
       const gs = ap.gs > 0.7 ? 'HIGH — less power / nose down' : ap.gs < -0.7 ? 'LOW — add power' : 'ON GLIDE PATH';
       const loc = ap.loc > 0.7 ? 'runway is to your RIGHT' : ap.loc < -0.7 ? 'runway is to your LEFT' : 'lined up';
       extra = `<span style="color:${Math.abs(ap.gs) < 0.7 ? '#37d67a' : '#ffcc4d'}">${gs}</span> · ${loc} · ${Math.round(ap.dist)} m to the numbers`;
-    } else extra = `Westfield RWY 27 · ${Math.round(Math.hypot(plane.position.x - WEST_NUMBERS.x, plane.position.z - WEST_NUMBERS.z))} m`;
+    } else extra = inWestfield() ? `Westfield RWY 27 · ${Math.round(Math.hypot(plane.position.x - WEST_NUMBERS.x, plane.position.z - WEST_NUMBERS.z))} m` : 'Westfield is 60 km west';
   }
   if (s.onGround && Math.hypot(plane.position.x - CEDAR.FUEL_AT.x, plane.position.z - CEDAR.FUEL_AT.z) < 10 && plane.fuel < plane.spec.fuelMax - 1) {
     extra = s.groundSpeed < 0.5 ? '<b>G</b>: fill up at the self-serve pump' : 'Self-serve fuel pump: stop here and press G';
@@ -952,7 +1046,7 @@ function updateHud() {
 
 function waypoint() {
   const job = G.state.job;
-  if (!held || !isPlaneJob(job)) return null;
+  if (!held || held.loading || !isPlaneJob(job)) return null;
   const fl = held.flight;
   if (!fl || !flying(held.plane)) {
     if (G.waypointId && G.waypointId !== 'airstrip-fbo') return null;   // don't override a GPS you picked (the yard, for kit)
@@ -960,8 +1054,8 @@ function waypoint() {
     return { x: p.x, z: p.z, name: job.vehicle.tail };
   }
   if (fl.step === 'taxi') return { ...CEDAR.hold, name: 'Hold short, RWY 9' };
-  if (fl.step === 'lineup' || fl.step === 'takeoff') return { x: CEDAR.RWY.x + 200, z: CEDAR.RWY.z, name: 'Cedar Valley RWY 9' };
-  return { ...WEST_NUMBERS, name: 'Westfield RWY 27' };
+  if (fl.step === 'lineup' || fl.step === 'takeoff' || fl.step === 'return') return { x: CEDAR.RWY.x + 200, z: CEDAR.RWY.z, name: 'Cedar Valley RWY 9' };
+  return inWestfield() ? { ...WEST_NUMBERS, name: 'Westfield RWY 27' } : { x: -900, z: CEDAR.RWY.z, name: 'Westfield' };
 }
 
 // ---- Endings ----
@@ -975,8 +1069,7 @@ function delivered() {
   // Your truck is still at Cedar Valley: a driver brings it over.
   s.money -= TRUCK_SHUTTLE;
   Prep.addCost(job, 'Driver: truck from Cedar Valley to Westfield', TRUCK_SHUTTLE);
-  const L = WESTFIELD.lot, truck = G.truck;
-  truck.x = L.x; truck.z = L.z; truck.rot = L.rot; truck.speed = 0; truck.sync?.();
+  job.plane.cruise = null;
   job.notes.push(`Delivered ${job.vehicle.tail} to ${c.name}'s broker at Westfield (${fmt()}).`);
   const lines = [`${c.contact} from ${c.name} walks out to the plane with a clipboard and a ramp agent. "${job.vehicle.tail}. Logbooks? Keys? Good."`];
   // Flew it without paperwork (or a ferry permit at night): sometimes there's a ramp check.
@@ -998,18 +1091,19 @@ function delivered() {
     options: [{ label: 'Sign it over and settle up', act: () => { exitRide(); startSettlement(); } }] });
 }
 
-function offField() {
+function offField(why = null, title = 'In one piece, in a field') {
   const fl = held.flight, job = G.state.job, s = G.state;
   if (fl.over) return;
   fl.over = true;
   job.delivered = true;
+  job.plane.cruise = null;
   const truck = Prep.TRUCK_COST[job.vehicle.model] || 5000;
   s.money -= truck;
   Prep.addCost(job, 'Aircraft trucking (off-airport landing)', truck);
   Biz.changeTrust(s, job.client, -1);
   job.notes.push(`Off-airport landing in ${job.vehicle.tail}; the lender trucked it out (${fmt()}).`);
   saveState(s);
-  UI.showCard({ title: 'In one piece, in a field', html: `<p>It's sitting in the grass, nothing bent. Nobody's flying it out of here. The lender sends a crew to take the wings off and truck it to their ramp, and the ${money(truck)} comes out of your end.</p>`,
+  UI.showCard({ title, html: `${why ? `<p>${why}</p>` : ''}<p>It's sitting in the grass, nothing bent. Nobody's flying it out of here. The lender sends a crew to take the wings off and truck it to their ramp, and the ${money(truck)} comes out of your end.</p>`,
     options: [{ label: 'Settle up', act: () => { exitRide(); startSettlement(); } }] });
 }
 
@@ -1060,7 +1154,7 @@ function dropHeld() {
   if (held.pf) held.pf.dispose();
   for (const c of held.pfCols || []) G.colliderRemove(c);
   if (held.plane) G.scene.remove(held.plane.object);
-  else held.p3d.root.removeFromParent();
+  else held.p3d?.root.removeFromParent();   // (nothing yet if it was still loading)
   held = null;
 }
 
@@ -1071,9 +1165,10 @@ function objective(job) {
   if (!isPlaneJob(job)) return null;
   const s = G.state, t = job.vehicle.tail;
   let o;
-  if (held?.flight && flying(held.plane)) o = `<b>Fly ${t} to Westfield</b> (west of town). Land on runway 27 and stop.`;
+  if (held?.flight && flying(held.plane)) o = `<b>Fly ${t} to Westfield</b>${inCedar() ? ' (head west)' : ''}. Land on runway 27 and stop.`;
   else if (held?.pf) o = `<b>Pre-flight ${t}.</b> Hold E at each marker. Enter to climb in.`;
-  else if (held) o = `<b>Working on ${t}</b> at Cedar Valley. E at the plane for the prep list.`;
+  else if (held && !held.loading) o = `<b>Working on ${t}</b> at Cedar Valley. E at the plane for the prep list.`;
+  else if (!inCedar()) o = `<b>Plane file:</b> ${job.vehicle.desc}<br><span class="plate">${t}</span><br><span class="dim">It's kept at Cedar Valley: take Highway 9 there. Flight tracker: Tab → Case.</span>`;
   else if (job.confirmed && caseSpot()?.kind === 'bay' && !job.plane.spotKnown) o = `<b>${t} is in,</b> behind one of the hangar doors. Find out which bay (FBO desk or lease records).`;
   else if (job.confirmed && caseSpot()) o = `<b>Found:</b> ${t} at Cedar Valley, ${caseSpot().label}. Walk up to it on foot.`;
   else if (job.confirmed) o = `<b>${t} is out flying.</b> Its spot at Cedar Valley is empty. Flight tracker: Tab → Case.`;
@@ -1100,7 +1195,7 @@ function caseHtml(job) {
     h += `<div class="card"><h3>Which hangar?</h3><div class="meta">If it's behind closed doors you need the bay. Watch it taxi in, work the FBO desk, or pull the county's lease records (${RECORDS_HOURS} hours).</div>
       <button data-act="planeRecords">Pull lease records (${money(RECORDS_FEE)})</button></div>`;
   }
-  h += `<div class="card"><h3>Getting it out</h3><div class="meta">Deliver to <b>Westfield</b> (west end of 4th Ave): ${CLIENTS[job.client].name}'s broker meets you on the ramp. Fly it in and stop on runway 27. Your truck stays at the airfield; a driver brings it over (${money(TRUCK_SHUTTLE)}).</div>`;
+  h += `<div class="card"><h3>Getting it out</h3><div class="meta">Deliver to <b>Westfield</b>: ${CLIENTS[job.client].name}'s broker meets you on the flight school ramp. Take off from Cedar Valley, head west, fly the approach and stop on runway 27. A driver brings your truck over (${money(TRUCK_SHUTTLE)}).</div>`;
   if (est.total) h += `<div class="meta">Chartering out to watch another field: ${est.lines[0].label.toLowerCase()} about ${money(est.lines[0].amt)}, plus a rental and a motel. ${ex?.covered ? `The lender covers travel up to ${money(ex.cap)}${ex.advance ? ` (advanced ${money(ex.advance)})` : ''}.` : 'Travel is on you.'}</div>`;
   return h + '</div>';
 }

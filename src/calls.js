@@ -4,10 +4,11 @@
 import { CLIENTS, generateJob, generateBoatJob, generatePlaneJob, PLANE_CLASSES, pronouns } from './jobs.js';
 import { trustOf } from './company.js';
 import { rollTrip, tripEstimate } from './prep.js';
+import { TOWNS, HOME_TOWN, pickTown, travelPay, tripBetween, jobWorld } from './towns.js';
 
 const pick = (rng, arr) => arr[Math.floor(rng() * arr.length)];
 const half = (x) => Math.round(x * 2) / 2;                 // percentages move in 0.5% steps
-export const feeOf = (job) => Math.round((job.value * job.pct) / 100 / 25) * 25;
+export const feeOf = (job) => Math.round((job.value * job.pct) / 100 / 25) * 25 + (job.travelPay || 0);
 const money = (n) => `$${Math.round(n).toLocaleString()}`;
 const pctStr = (p) => `${p % 1 ? p.toFixed(1) : p}%`;
 
@@ -28,7 +29,8 @@ export function makeClue(job, world, rng) {
   const P = (id) => world.places.find((p) => p.id === id);
   const d = job.debtor, { he, He, him, his, His } = pronouns(d);
   if (job.kind === 'boat') {
-    if (rng() < 0.4) return { text: `${He} posts pictures of it on the lake every weekend. Lakeside Marina, I'd bet, but don't quote me.`, lead: 'marina', note: `${d.first} posts weekend pictures on the lake. Probably keeps it at Lakeside Marina.` };
+    const M = TOWNS[job.town || HOME_TOWN].marina;
+    if (rng() < 0.4) return { text: `${He} posts pictures of it out on the ${M.body} every weekend. ${M.name}, I'd bet, but don't quote me.`, lead: 'marina', note: `${d.first} posts weekend pictures on the water. Probably keeps it at ${M.name}.` };
     return { text: `${He} keeps it on the water somewhere. The neighbors will know where. People love talking about other people's boats.`, note: `Boat is somewhere on the lake. Neighbors may know.` };
   }
   const work = P(job.places.work), home = P(job.places.listedHome);
@@ -96,16 +98,31 @@ export function makePlaneClue(job, rng) {
 // One incoming file. Before you own a truck, only Rick calls. opts.kind = 'car' | 'boat' | 'plane'
 // forces that kind of file (playtesting).
 export function makeCallJob(world, rng, state, { client = null, kind = null } = {}) {
-  if (kind === 'plane' || (!kind && client === null && canFlyPlanes(state) && rng() < 0.5)) return makePlaneCall(world, rng, state, { client });
+  if (kind === 'plane' || (!kind && client === null && canFlyPlanes(state) && rng() < 0.5)) {
+    const job = makePlaneCall(world.forTown?.('cedar') || world, rng, state, { client });
+    if (world.forTown) job.town = 'cedar';
+    return job;
+  }
   const own = !!state.upgrades.ownTruck;
   let tier = 1;
   if (own) tier = state.rep >= 12 ? pick(rng, [2, 3, 3]) : state.rep >= 5 ? pick(rng, [1, 2, 2]) : pick(rng, [1, 1, 2]);
   else tier = state.rep >= 4 ? pick(rng, [1, 2]) : 1;
   if (!client) client = own ? pick(rng, ['firstState', 'firstState', 'apex', 'valley', 'valley', 'rick']) : 'rick';
-  const boat = kind ? kind === 'boat' && !!world.lake : client !== 'rick' && state.rep >= 15 && world.lake && rng() < 0.4;
-  const job = boat
-    ? generateBoatJob(world, rng, { tier: Math.min(3, tier + (rng() < 0.4 ? 1 : 0)) })
-    : generateJob(world, rng, { client, tier });
+  const boat = kind ? kind === 'boat' : client !== 'rick' && state.rep >= 15 && rng() < 0.4;
+  // Which town the file is in (world.forTown is missing under Node, where there's just the one).
+  const town = world.forTown ? pickTown(boat ? 'boat' : 'car', rng, state) : null;
+  const here = town ? world.forTown(town) : world;
+  // Harder car files: the address on record can be in a town the debtor has since left.
+  let listed = null, listedTown = null;
+  if (town && !boat && tier >= 2 && own && rng() < 0.3) {
+    listedTown = pick(rng, Object.keys(TOWNS).filter((id) => id !== town));
+    listed = pick(rng, world.forTown(listedTown).places.filter((p) => p.kind === 'home'));
+  }
+  const job = boat && here.lake
+    ? generateBoatJob(here, rng, { tier: Math.min(3, tier + (rng() < 0.4 ? 1 : 0)) })
+    : generateJob(here, rng, { client, tier, listed });
+  if (town) job.town = town;
+  if (listedTown) job.listedTown = listedTown;
   ensureTerms(job, rng);
   // Rush files: short deadline, 1.5x the usual rate.
   if (client !== 'rick' && (trustOf(state, job.client) >= 2 || state.rep >= 6) && rng() < 0.3) {
@@ -114,8 +131,10 @@ export function makeCallJob(world, rng, state, { client = null, kind = null } = 
     job.pct = half(job.pct * 1.5);
     job.fee = feeOf(job);
   }
+  // The lender only knows the address on file, so that's what the travel money goes by.
+  if (town) { job.travelPay = travelPay(listedTown || town); job.fee = feeOf(job); }
   job.behind = 3 + Math.floor(rng() * 5);
-  job.clue = makeClue(job, world, rng);
+  job.clue = makeClue(job, listedTown ? jobWorld(job, world) : here, rng);
   return job;
 }
 
@@ -152,6 +171,11 @@ export function openingLines(job, state, mode = 'ring') {
     } else if (job.kind === 'boat') them(`${v.desc}. Hull ID ${v.plate}. Owner's ${d.name}, ${job.behind} months behind on the note.`);
     else them(`${d.name}. ${v.desc}, plate ${v.plate}. ${job.behind} payments behind and not picking up.`);
     if (job.kind !== 'plane') them(`${job.rush ? 'This one is hot. The board is asking about it. ' : ''}It's worth about ${money(job.value)} to us. We pay ${pctStr(job.pct)}. That's ${money(job.fee)} if it's on our lot within ${dayWord}.`);
+  }
+  const away = job.listedTown || job.town;
+  if (away && state.town && away !== state.town) {
+    const where = job.kind === 'plane' ? "It's based over in" : job.kind === 'boat' ? "It's kept over in" : 'The address is over in';
+    them(`${where} ${TOWNS[away].name}, ${tripBetween(state.town, away).min} minutes down Highway 9.${job.travelPay && away !== HOME_TOWN ? ` There's ${money(job.travelPay)} in that fee for the drive.` : ''}`);
   }
   if (job.clue) them(job.clue.text);
   return L;

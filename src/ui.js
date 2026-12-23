@@ -1,5 +1,6 @@
 // HUD, phone, minimap and full-screen map. All DOM/canvas; reads from the shared game object G.
 
+import { TOWNS, HOME_TOWN, findPlace, knownTown, slipList } from './towns.js';
 import { CLIENTS, fmtHour, payoutFor } from './jobs.js';
 import { money, pctStr, riskWords, canFlyPlanes } from './calls.js';
 import { UPGRADES, FUTURE, rankFor } from './state.js';
@@ -111,18 +112,20 @@ export function updateHUD() {
   $('clock').textContent = fmtHour(s.hours) + (G.fastForward ? '  ⏩' : '');
   $('day').textContent = `Day ${s.day}`;
   $('truckline').textContent = (s.upgrades.ownTruck ? 'Your truck' : "Rick's truck (60% cut to Rick)") + ` · hook ${G.hookTime().toFixed(1)}s`;
-  $('street').textContent = G.world.streetNameAt(G.focus.x, G.focus.z) || '';
+  $('street').textContent = [G.world.streetNameAt(G.focus.x, G.focus.z), G.world.def.name].filter(Boolean).join(' · ');
 
   // Objective panel
   const job = s.job;
   let obj = '';
   if (!job) obj = G.call?.stage === 'ring' ? '<b>Phone\'s ringing.</b><br>Y to answer.' : `<b>No active case.</b><br>${G.state.offers?.length ? 'Voicemail waiting: phone (Tab) → Jobs.' : 'Wait for a call, or phone (Tab) → Jobs to ask for work.'}`;
   else if (G.sites.some((st) => (obj = st.objective?.(job) || ''))) { /* a site owns this case's objective (planes) */ }
-  else if (job.hooked && job.kind === 'boat') obj = `<b>You've got the boat!</b> Run "${job.vehicle.name}" to Bayside Recovery on the east shore. Lake patrol will chase if anyone saw you.`;
-  else if (job.hooked) obj = `<b>Hooked!</b> Tow the ${job.vehicle.desc} to Big Rick's impound lot.`;
+  else if (job.hooked && job.kind === 'boat') obj = `<b>You've got the boat!</b> Run "${job.vehicle.name}" to ${TOWNS[job.town || HOME_TOWN].marina.recovery} on the east shore. Lake patrol will chase if anyone saw you.`;
+  else if (job.hooked) obj = `<b>Hooked!</b> Tow the ${job.vehicle.desc} to Big Rick's impound lot${s.town === HOME_TOWN ? '' : ' in Port Hollis (Highway 9)'}.`;
   else {
     obj = `<b>Find:</b> ${job.vehicle.desc}<br><span class="plate">${job.vehicle.plate}</span>`;
-    if (job.kind === 'boat') obj += job.slipKnown ? `<br><span class="dim">Slip ${G.world.lake.slips[job.slipIdx].id} at Lakeside Marina</span>` : `<br><span class="dim">Which marina? Which slip? Ask around.</span>`;
+    if (job.kind === 'boat') obj += job.slipKnown ? `<br><span class="dim">Slip ${slipList(job.town || HOME_TOWN)[job.slipIdx].id} at ${TOWNS[job.town || HOME_TOWN].marina.name}</span>` : `<br><span class="dim">Which marina? Which slip? Ask around.</span>`;
+    const town = knownTown(job);
+    if (town && town !== s.town) obj += `<br><span class="warn">In ${TOWNS[town].name}: take Highway 9</span>`;
     obj += `<br><span class="dim">Debtor: ${job.debtor.name}</span>`;
     obj += `<br><span class="dim">${job.leads.length} lead${job.leads.length === 1 ? '' : 's'} · Tab for case file</span>`;
     if (job.deadline) {
@@ -223,7 +226,8 @@ function drawWorldShapes(ctx, px, labels) {
     ctx.fillStyle = '#2b5a73'; ctx.fillRect(w.minX, w.minZ, w.maxX - w.minX, w.maxZ - w.minZ);
     ctx.fillStyle = '#9b7b55';
     for (const r of lake.walkRects) ctx.fillRect(r.minX, r.minZ, r.maxX - r.minX, r.maxZ - r.minZ);
-    ctx.fillStyle = '#4d6b30'; ctx.fillRect(lake.recovery.dock.x + 12, lake.recovery.dock.z - 60, 100, 120);
+    const y = lake.recovery.yard;
+    ctx.fillStyle = '#4d6b30'; ctx.fillRect(y.minX, y.minZ, y.w, y.d);
   }
   for (const p of G.world.places) {
     const l = p.lot;
@@ -272,9 +276,9 @@ function drawWorldShapes(ctx, px, labels) {
 // ---------- Big map ----------
 function bigmapXform() {
   const c = $('bigmapCanvas');
-  // frame the town plus the lake and marina to the north
-  const half = G.world.lake ? 420 : G.world.half + 10;
-  const cz = G.world.lake ? 130 : 0;
+  // frame the town and Highway 9, plus the lake and marina to the north
+  const half = G.world.lake ? 432 : G.world.half + 32;
+  const cz = G.world.lake ? 116 : -8;
   const s = c.width / (half * 2);
   return { c, half, s, cz };
 }
@@ -296,6 +300,7 @@ export function drawBigMap() {
   if (wp) { dot(ctx, wp.x, wp.z, 7 / s * devicePixelRatio, '#37d67a'); }
   const job = G.state.job;
   if (job && job.confirmed && G.target?.mesh.visible && !job.hooked) dot(ctx, G.target.x, G.target.z, 6 / s * devicePixelRatio, '#e0442f');
+  const k0 = devicePixelRatio;   // the town's name, in screen space over the map
   // player
   ctx.save();
   ctx.translate(G.focus.x, G.focus.z);
@@ -306,6 +311,8 @@ export function drawBigMap() {
   ctx.fill(); ctx.stroke();
   ctx.restore();
   ctx.restore();
+  ctx.font = `bold ${20 * k0}px Segoe UI`; ctx.textAlign = 'left'; ctx.fillStyle = '#f2b134';
+  ctx.fillText(G.world.def.name, 14 * k0, 28 * k0);
 }
 
 // ---------- Phone ----------
@@ -321,7 +328,7 @@ const stars = (n) => '★'.repeat(n) + '☆'.repeat(3 - n);
 
 export function renderPhone() {
   document.querySelectorAll('.phone-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === phoneTab));
-  const s = G.state, job = s.job, P = (id) => G.world.places.find((p) => p.id === id);
+  const s = G.state, job = s.job, P = (id) => findPlace(G.world, id, job?.town);
   let h = '';
   if (phoneTab === 'case') {
     if (!job) h = `<div class="card"><h3>No active case</h3><div class="meta">Work comes by phone. Answer when it rings, or ask for work on the Jobs tab.</div><button data-act="tab" data-arg="jobs">Open Jobs</button></div>` + renderToolbox(s, null);
@@ -338,7 +345,8 @@ export function renderPhone() {
       h += `<div class="card"><h3>Leads</h3>`;
       for (const id of job.leads) {
         const p = P(id);
-        h += `<div class="lead"><div>${p.name}<div class="meta">${kindLabel(p)}${job.visited[id] ? ' · visited' : ''}</div></div>
+        if (!p) continue;
+        h += `<div class="lead"><div>${p.label}<div class="meta">${kindLabel(p)}${job.visited[id] ? ' · visited' : ''}</div></div>
           <button data-act="gps" data-arg="${id}">${G.waypointId === id ? 'GPS ✓' : 'GPS'}</button></div>`;
       }
       h += `<div class="meta" style="margin-top:6px">Drive to a lead and press E at the door to ask around. Run plates on matching vehicles with E.</div></div>`;
@@ -364,9 +372,10 @@ export function renderPhone() {
       const o = s.offers[i];
       const days = o.deadlineDays || 3;
       const who = o.client === 'rick' ? 'Big Rick' : `${CLIENTS[o.client].contact || ''}, ${CLIENTS[o.client].name}`;
+      const at = o.town && knownTown(o);
       h += `<div class="card"><h3>📞 ${who}${o.rush ? ' <span class="pill warn">RUSH</span>' : ''}</h3>
         <div>"${o.vehicle.desc}. Call me back."</div>
-        <div class="meta">${stars(o.tier)} difficulty · ${days} day${days === 1 ? '' : 's'} to recover${trustOf(s, o.client) ? ` · trust ${trustOf(s, o.client)}` : ''}</div>
+        <div class="meta">${stars(o.tier)} difficulty · ${days} day${days === 1 ? '' : 's'} to recover${at && at !== s.town ? ` · in ${TOWNS[at].name}` : ''}${trustOf(s, o.client) ? ` · trust ${trustOf(s, o.client)}` : ''}</div>
         <button data-act="callback" data-arg="${i}">Call back</button>
         ${d0 && t0 && o.kind !== 'boat' ? `<button class="ghost" data-act="dispatch" data-arg="${i}">Send ${d0.name.split(' ')[0]} (${Math.round(successChance(d0, t0, o) * 100)}% odds, keeps 35%)</button>` : ''}</div>`;
     }
@@ -549,7 +558,7 @@ const roleColor = (role) => (ROLE_COLORS.find(([re]) => re.test(role)) || [0, '#
 const hhmm = (h) => fmtHour(h).replace(':00', '');
 
 function renderBoard(job, s) {
-  const P = (id) => G.world.places.find((p) => p.id === id);
+  const P = (id) => findPlace(G.world, id, job.town);
   let h = '';
   h += `<div class="card"><h3>${job.debtor.name}</h3><div>${job.vehicle.desc} <span class="plate">${job.vehicle.plate}</span></div>
     ${job.confirmed ? '<div class="meta">Located.</div>' : '<div class="meta">Not located yet.</div>'}</div>`;
@@ -559,7 +568,7 @@ function renderBoard(job, s) {
   h += `<div class="card"><h3>The pattern</h3>`;
   if (!wins.length) h += `<div class="meta">${job.kind === 'boat' ? "Boats don't move much. Find which marina and which slip." : 'No schedule yet. Ask neighbors, coworkers and bartenders when the car is where.'}</div>`;
   else {
-    const seg = (from, to, w) => `<div class="tl-seg" style="left:${from / 24 * 100}%;width:${(to - from) / 24 * 100}%;background:${roleColor(w.role)}" title="${P(w.place)?.name}: ${hhmm(w.from)}–${hhmm(w.to)}"></div>`;
+    const seg = (from, to, w) => `<div class="tl-seg" style="left:${from / 24 * 100}%;width:${(to - from) / 24 * 100}%;background:${roleColor(w.role)}" title="${P(w.place)?.label}: ${hhmm(w.from)}–${hhmm(w.to)}"></div>`;
     h += `<div class="timeline">`;
     for (const w of wins) {
       if (w.from <= w.to) h += seg(w.from, w.to, w);
@@ -568,7 +577,7 @@ function renderBoard(job, s) {
     for (const sg of job.sightings || []) if (sg.day >= s.day - 3) h += `<div class="tl-dot" style="left:${sg.hours / 24 * 100}%" title="${sg.text}"></div>`;
     h += `<div class="tl-now" style="left:${s.hours / 24 * 100}%"></div></div>`;
     h += `<div class="tl-ticks"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>12a</span></div>`;
-    for (const w of wins) h += `<div class="tl-key"><i style="background:${roleColor(w.role)}"></i>${hhmm(w.from)}–${hhmm(w.to)} · ${P(w.place)?.name}</div>`;
+    for (const w of wins) h += `<div class="tl-key"><i style="background:${roleColor(w.role)}"></i>${hhmm(w.from)}–${hhmm(w.to)} · ${P(w.place)?.label}</div>`;
     h += `<div class="meta" style="margin-top:4px">Gaps are when the ${job.kind === 'boat' ? 'boat' : 'car'} is on the road, or when you don't know yet. The white line is now.</div>`;
   }
   h += `</div>`;
@@ -580,7 +589,7 @@ function renderBoard(job, s) {
     if (!p) continue;
     const role = job.roles?.[id] || 'Lead';
     const w = wins.find((x) => x.place === id);
-    h += `<div class="lead"><div><span class="role-dot" style="background:${roleColor(role)}"></span>${p.name}
+    h += `<div class="lead"><div><span class="role-dot" style="background:${roleColor(role)}"></span>${p.label}
       <div class="meta">${role}${w ? ` · ${hhmm(w.from)}–${hhmm(w.to)}` : ''}${job.visited?.[id] ? ' · visited' : ''}</div></div>
       <button data-act="gps" data-arg="${id}">${G.waypointId === id ? 'GPS ✓' : 'GPS'}</button></div>`;
   }
@@ -670,7 +679,7 @@ function vehicleSvg(job) {
 }
 function renderFile(job, call) {
   const s = G.state, c = CLIENTS[job.client], v = job.vehicle;
-  const P = (id) => G.world.places.find((p) => p.id === id);
+  const P = (id) => findPlace(G.world, id, job.town);
   const days = job.deadlineDays || 3;
   const flash = call.changed ? ' changed' : '';
   const cut = payoutFor(job, s);
@@ -682,7 +691,7 @@ function renderFile(job, call) {
       ${row('ASSET', v.desc)}
       ${row(job.kind === 'boat' ? 'HULL ID' : job.kind === 'plane' ? 'TAIL NO.' : 'PLATE', `<span class="plate">${v.plate}</span>`)}
       ${row('DEBTOR', job.debtor.name)}
-      ${row('LAST ADDRESS', P(job.places.listedHome)?.name || '—')}
+      ${row('LAST ADDRESS', P(job.places.listedHome)?.label || '—')}
       ${row('DELINQUENT', `${job.behind || 4} payments`)}
       ${row('RECOVERY VALUE', money(job.value || 0))}
       ${row('FEE RATE', pctStr(job.pct || 0), 'big' + flash)}
