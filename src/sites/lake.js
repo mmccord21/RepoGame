@@ -2,19 +2,22 @@
 // piloting the boat (ride mode 'boat') to Bayside Recovery, and the lake patrol.
 // The water, piers and slips themselves are built by ../lake.js.
 import * as THREE from 'three';
-import { BOAT_TYPES, BOAT_NAMES, sighting } from '../jobs.js';
+import { BOAT_TYPES, BOAT_NAMES, sighting, makeHullId } from '../jobs.js';
 import * as Prep from '../prep.js';
 import { saveState } from '../state.js';
 import * as UI from '../ui.js';
 import { bakeStatic } from '../bake.js';
 import { buildLake } from '../lake.js';
 import { Boat } from '../boatphys.js';
-import { makeBoat, makeWake } from '../boatmodels.js';
+import { makeBoat, boatParts } from '../boatmodels.js';
+import { Kit, matrix, merge, meshes } from '../boatkit.js';
+import { Wake } from '../boatfx.js';
+import { makeCharacter, makePlayerCharacter, peopleReady } from '../people.js';
 import { G, keys, mulberry32, fmt } from '../game.js';
 import { backToTruck, stowPlayer } from '../player.js';
 import { startSettlement, inspectAsset, pullCase } from '../casework.js';
 
-let wake = null;
+let wake = null, helmsman = null, delivered = null;
 
 export const lake = {
   id: 'lake',
@@ -38,7 +41,7 @@ export const lake = {
   contains: (x, z) => z > G.world.B2 + 20,
   populate: spawnMarina,
   chasing: () => !!G.patrol || G.patrolTimer > 0,
-  modes: { boat: { cam: [[15, 5.5], [24, 10], [4, 70]] } },
+  modes: { boat: { cam: [[13, 5], [22, 9], [4, 70]] } },
 
   waypoint() {
     const L = G.world.lake;
@@ -75,16 +78,23 @@ export const lake = {
   onJobEnd(success) {
     if (!G.boating) return;
     if (!success) G.scene.remove(G.boating.boat.mesh);
+    else delivered = G.boating.boat.mesh;
+    leaveHelm();
     G.boating = null;
-    if (wake) wake.visible = false;
   },
 };
 
 // ---------------- Marina: moored boats ----------------
+// Everyone's boat but the one you're after is merged pier by pier (hulls, ropes, fenders and all),
+// so a full marina costs a handful of draw calls. Rails, cleats and the like drop out at a distance.
 function spawnMarina(seed) {
   const L = G.world.lake;
   if (!L) return;
-  if (G.marina) G.scene.remove(G.marina);
+  if (G.marina) {
+    G.scene.remove(G.marina);
+    G.marina.traverse((o) => { if (o.userData.own) o.geometry.dispose(); });
+  }
+  if (delivered) { G.scene.remove(delivered); delivered = null; }
   G.marina = new THREE.Group();
   G.scene.add(G.marina);
   G.boatTarget = null;
@@ -93,24 +103,91 @@ function spawnMarina(seed) {
   const isBoatJob = job?.kind === 'boat' && !job.hooked;
   const models = Object.keys(BOAT_TYPES);
   let decoys = isBoatJob ? 2 : 0;
+  const piers = new Map();      // pier x → { boats, ropes }
   for (const sl of L.slips) {
     sl.boat = null;
     let opts;
-    if (isBoatJob && sl.idx === job.slipIdx) opts = { model: job.vehicle.model, color: job.vehicle.color, name: job.vehicle.name, target: true };
+    if (isBoatJob && sl.idx === job.slipIdx) opts = { model: job.vehicle.model, color: job.vehicle.color, name: job.vehicle.name, reg: job.vehicle.plate, target: true };
     else if (r() < 0.72) {
       const name = BOAT_NAMES[Math.floor(r() * BOAT_NAMES.length)];
       opts = decoys-- > 0 && name !== job.vehicle.name
         ? { model: job.vehicle.model, color: job.vehicle.color, name }
         : { model: models[Math.floor(r() * models.length)], color: [0xf2f2ee, 0x1d2c52, 0xb3261e, 0xb8bcc2, 0x1f7f7a, 0xf2f2ee][Math.floor(r() * 6)], name };
       if (opts.name === job?.vehicle?.name) opts.name = 'SALTY DOG II';
+      opts.reg = makeHullId(r);
     } else continue;
-    const mesh = makeBoat({ model: opts.model, color: opts.color, name: opts.name });
-    mesh.position.set(sl.x, L.waterY, sl.z); mesh.rotation.y = sl.rot;
-    if (!opts.target) bakeStatic(mesh);
-    G.marina.add(mesh);
+    const parts = boatParts(opts), pos = L.park(sl, parts);
+    let mesh = null;
+    if (opts.target) {
+      mesh = makeBoat(opts);
+      mesh.position.set(pos.x, L.waterY, pos.z); mesh.rotation.y = sl.rot;
+      G.marina.add(mesh);
+      // its ropes, fenders and shade stay behind in their own group until you cast off
+      const ropes = new Kit();
+      L.mooring(ropes, sl, parts, pos);
+      const lines = meshes(merge([{ geos: { solid: ropes.geometry('solid') } },
+        { geos: { shade: parts.geos.shade }, matrix: matrix(pos.x, L.waterY, pos.z, 0, sl.rot, 0) }]));
+      lines.children.forEach((m) => { m.userData.own = true; });
+      G.marina.add(lines);
+      G.boatTarget = { mesh, lines, slip: sl };
+    } else {
+      let pier = piers.get(sl.pierX);
+      if (!pier) piers.set(sl.pierX, pier = { boats: [], ropes: new Kit() });
+      pier.boats.push({ geos: parts.geos, matrix: matrix(pos.x, L.waterY, pos.z, 0, sl.rot, 0) });
+      L.mooring(pier.ropes, sl, parts, pos);
+    }
     sl.boat = { mesh, name: opts.name, model: opts.model, isTarget: !!opts.target };
-    if (opts.target) G.boatTarget = { mesh, slip: sl };
   }
+  for (const [x, pier] of piers) {
+    pier.boats.push({ geos: { solid: pier.ropes.geometry('solid') } });
+    const batch = meshes(merge(pier.boats));
+    batch.children.forEach((m) => { m.userData.own = true; });
+    const fine = batch.getObjectByName('detail');
+    if (fine) {
+      const z = L.shoreZ + 32, lod = new THREE.LOD();
+      fine.geometry.translate(-x, 0, -z);
+      lod.position.set(x, 0, z);
+      lod.addLevel(fine, 0);
+      lod.addLevel(new THREE.Object3D(), 95);
+      batch.add(lod);
+    }
+    G.marina.add(batch);
+  }
+}
+
+// ---------------- Who's at the wheel ----------------
+const _dir = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
+const _q = new THREE.Quaternion(), _w = new THREE.Quaternion(), _p = new THREE.Quaternion();
+function standAtHelm(mesh, ch) {
+  const [x, y, z] = mesh.userData.helm;
+  ch.mesh.position.set(x, y, z);
+  ch.mesh.rotation.set(0, 0, 0);
+  ch.mesh.visible = true;
+  mesh.add(ch.mesh);
+  ch.play('Idle', { fade: 0 });
+  return ch;
+}
+// Idle pose with both hands reached out to the wheel.
+function steerPose(ch, dt) {
+  ch.mixer.update(dt);
+  ch.mesh.getWorldQuaternion(_w);
+  for (const [s, k] of [['L', 1], ['R', -1]]) {
+    const arm = ch.bones[`UpperArm${s}`], elbow = ch.bones[`LowerArm${s}`], wrist = ch.bones[`Wrist${s}`];
+    if (!arm || !elbow || !wrist) continue;
+    for (const [bone, child, dir] of [[arm, elbow, [0.18 * k, -0.72, 0.67]], [elbow, wrist, [-0.12 * k, 0.02, 1]]]) {
+      ch.keep(bone);                  // hand it back to the animation next frame
+      bone.getWorldPosition(_a); child.getWorldPosition(_b);
+      _q.setFromUnitVectors(_b.sub(_a).normalize(), _dir.fromArray(dir).normalize().applyQuaternion(_w));
+      _q.multiply(bone.getWorldQuaternion(_p));
+      bone.parent.getWorldQuaternion(_p).invert();
+      bone.quaternion.copy(_p.multiply(_q));
+    }
+  }
+}
+// You're no longer driving: take yourself out of the boat and drop the wake.
+function leaveHelm() {
+  helmsman?.mesh.removeFromParent();
+  if (wake) { wake.group.visible = false; wake.reset(); }
 }
 
 // ---------------- Boat repo: checking, hot-wiring, piloting ----------------
@@ -211,11 +288,13 @@ function boardBoat() {
   job.hooked = true;
   job.notes.push(`Hot-wired "${job.vehicle.name}" out of slip ${bt.slip.id} (${fmt()}).`);
   const bt0 = BOAT_TYPES[job.vehicle.model];
-  const boat = new Boat(bt.mesh, { x: bt.slip.x, z: bt.slip.z, rot: bt.slip.rot, length: bt.mesh.userData.length || 6, width: bt.mesh.userData.width || 2.4, maxSpeed: bt0.maxSpeed });
+  const boat = new Boat(bt.mesh, { x: bt.mesh.position.x, z: bt.mesh.position.z, rot: bt.slip.rot, length: bt.mesh.userData.length || 6, width: bt.mesh.userData.width || 2.4, maxSpeed: bt0.maxSpeed });
   boat.y = L.waterY;
   G.marina.remove(bt.mesh); G.scene.add(bt.mesh);
-  if (!wake) { wake = makeWake(); G.scene.add(wake); }
-  wake.visible = true;
+  G.marina.remove(bt.lines);          // lines off
+  if (!wake) { wake = new Wake(); G.scene.add(wake.group); }
+  wake.group.visible = true;
+  if (peopleReady()) standAtHelm(bt.mesh, helmsman ||= makePlayerCharacter());
   G.boating = { boat };
   stowPlayer();
   G.mode = 'boat'; G.ride = boat;
@@ -236,23 +315,19 @@ function updateBoating(dt) {
     steer: (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0),
   };
   b.update(dt, input, L);
-  if (wake) {
-    const s01 = Math.min(1, Math.abs(b.speed) / 12);
-    wake.position.set(b.x - b.fx * b.length / 2, L.waterY + 0.03, b.z - b.fz * b.length / 2);
-    wake.rotation.y = b.rot;
-    wake.scale.set(0.6 + s01, 1, 0.2 + s01 * 1.4);
-    wake.material.opacity = s01 * 0.7;
-  }
+  wake?.update(b, dt, L.waterY, 1 - G.world.night * 0.85);
+  if (helmsman?.mesh.parent) steerPose(helmsman, dt);
   const rc = L.recovery;
   if (Math.hypot(b.x - rc.x, b.z - rc.z) < rc.radius && Math.abs(b.speed) < 4 && !G.state.job?.settling) deliverBoat();
 }
 
 function deliverBoat() {
   const b = G.boating.boat;
-  if (G.patrol) { G.scene.remove(G.patrol.boat.mesh); G.patrol = null; UI.toast('Lake patrol checks the paperwork and peels off.'); }
+  if (G.patrol) { removePatrol(); UI.toast('Lake patrol checks the paperwork and peels off.'); }
   G.patrolTimer = 0;
-  if (wake) wake.visible = false;
+  leaveHelm();
   b.speed = 0; b.vx = b.vz = 0;
+  delivered = b.mesh;
   G.boating = null;
   backToTruck();
   UI.toast('Bayside Recovery: "Nice and clean. We\'ll run you back to your truck."', 'money');
@@ -268,9 +343,12 @@ function spawnPatrol() {
     x = F.x + Math.cos(a) * d; z = F.z + Math.sin(a) * d;
     if (L.inWater(x, z)) break;
   }
-  const mesh = makeBoat({ model: 'patrol', color: 0xffffff, name: 'LAKE PATROL' });
+  const mesh = makeBoat({ model: 'patrol' });
   G.scene.add(mesh);
-  G.patrol = { boat: new Boat(mesh, { x, z, rot: Math.atan2(F.x - x, F.z - z), length: 7, width: 2.6, maxSpeed: 14.5, thrust: 6 }), bust: 0, lost: 0, flash: 0 };
+  const officer = peopleReady() ? standAtHelm(mesh, makeCharacter(() => 0.5, { id: 'lake-patrol-23' })) : null;
+  const foam = new Wake();
+  G.scene.add(foam.group);
+  G.patrol = { boat: new Boat(mesh, { x, z, rot: Math.atan2(F.x - x, F.z - z), length: 7, width: 2.9, maxSpeed: 14.5, thrust: 6 }), officer, wake: foam, bust: 0, lost: 0, flash: 0 };
   UI.toast('🚨 Lake patrol is on the water!', 'bad');
 }
 function updatePatrol(dt) {
@@ -282,6 +360,8 @@ function updatePatrol(dt) {
   let diff = Math.atan2(F.x - pb.x, F.z - pb.z) - pb.rot;
   diff = Math.atan2(Math.sin(diff), Math.cos(diff));
   pb.update(dt, { throttle: d < 9 ? 0 : Math.abs(diff) > 1.4 ? 0.3 : 1, steer: Math.max(-1, Math.min(1, diff * 2)) }, G.world.lake);
+  P.wake.update(pb, dt, G.world.lake.waterY, 1 - G.world.night * 0.85);
+  if (P.officer) steerPose(P.officer, dt);
   P.flash += dt;
   const on = Math.floor(P.flash * 6) % 2 === 0;
   for (const m of pb.mesh.userData.lightsRed || []) m.material.emissiveIntensity = on ? 3 : 0.1;
@@ -289,15 +369,19 @@ function updatePatrol(dt) {
   const slow = G.mode !== 'boat' || Math.abs(G.boating.boat.speed) < 3;
   if (d < 10 && slow) P.bust += dt; else P.bust = Math.max(0, P.bust - dt);
   if (P.bust > 1.5) return bustBoat();
-  if (d > 260) { P.lost += dt; if (P.lost > 8) { G.scene.remove(pb.mesh); G.patrol = null; UI.toast('You lost the lake patrol.', 'money'); } }
+  if (d > 260) { P.lost += dt; if (P.lost > 8) { removePatrol(); UI.toast('You lost the lake patrol.', 'money'); } }
   else P.lost = 0;
+}
+function removePatrol() {
+  G.scene.remove(G.patrol.boat.mesh, G.patrol.wake.group);
+  G.patrol = null;
 }
 function bustBoat() {
   const s = G.state;
-  G.scene.remove(G.patrol.boat.mesh); G.patrol = null; G.patrolTimer = 0;
+  removePatrol(); G.patrolTimer = 0;
   const fine = Math.min(Math.max(0, s.money), 250);
   s.money -= fine;
-  if (wake) wake.visible = false;
+  leaveHelm();
   if (G.boating) { G.scene.remove(G.boating.boat.mesh); G.boating = null; }
   backToTruck();
   UI.showDialog('Lake Patrol', `"Joyriding in somebody else's boat, at night, with half the marina yelling? You're done here." $${fine} citation, and the lender pulls the file.`);
